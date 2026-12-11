@@ -35,12 +35,12 @@ const server = spawn('python', ['-m', 'http.server', '8767', '--bind', '127.0.0.
   if(process.env.WITH_UNREADABLE==='1'){
    assert.match(result, /пропуск OCR: страницы 17\./);
    assert.match(result, /Процент для всего PDF не показан/);
-   assert.doesNotMatch(result, /Оригинальность\s+[\d,]+\s*%/);
+   assert.doesNotMatch(result, /Без найденных совпадений\s+[\d,]+\s*%/);
    assert.doesNotMatch(result, /Пустые страницы: 17/);
   }else{
    assert.match(result, /Пустые страницы: 17\./);
    assert.match(result, /Страницы с извлечённым текстом: 17 из 18/);
-   assert.match(result, /Оригинальность\s+[\d,]+\s*%/);
+   assert.match(result, /Без найденных совпадений\s+[\d,]+\s*%/);
   }
   assert.match(result, /стр\. 16/);
   assert.match(result, /Calibrating the optical alignment/);

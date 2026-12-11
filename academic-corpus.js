@@ -2,12 +2,14 @@
 (() => {
  const catalog={
   'Доклады БГУИР':{label:'Доклады БГУИР · локальный индекс',host:'doklady.bsuir.by',article:/^\/jour\/article\/view\/\d+\/?$/},
-  'Studia Białorutenistyczne':{label:'Studia Białorutenistyczne · локальный индекс',host:'journals.umcs.pl',article:/^\/sb\/article\/view\/\d+\/?$/}
+  'Studia Białorutenistyczne':{label:'Studia Białorutenistyczne · локальный индекс',host:'journals.umcs.pl',article:/^\/sb\/article\/view\/\d+\/?$/},
+  'Наука и техника (БНТУ)':{label:'Наука и техника (БНТУ) · локальный индекс',host:'sat.bntu.by',article:/^\/jour\/article\/view\/\d+\/?$/},
+  'Репозиторий БГУ':{label:'Репозиторий БГУ · локальный индекс',host:'elib.bsu.by',article:/^\/handle\/123456789\/\d+\/?$/}
  };
  const license='https://creativecommons.org/licenses/by/4.0/';
  const stop=new Set('на по из и или для этот это такое также была были after that with from about house their гэты гэта гэтых яна яны сваё былі часам'.split(' '));
  const tokens=t=>Array.from(t.normalize('NFKC').toLowerCase().replace(/ё/g,'е').matchAll(/[\p{L}\p{N}]+/gu),m=>m[0]);
- const getItems=c=>c?.schema===1&&Array.isArray(c.items)?c.items.filter(v=>{
+ const getItems=c=>c?.schema===1&&Array.isArray(c.items)&&c.items.length<=72?c.items.filter(v=>{
   if(!v || !Object.hasOwn(catalog,v.provider)||v.license!==license || typeof v.text!=='string' || v.text.length<6000 || v.text.length>125000 ||
     typeof v.authors!=='string' || typeof v.title!=='string'||typeof v.doi!=='string'||!/^10\.\d{4,5}\/[\w./-]+$/.test(v.doi)) return false;
   let u;try{u=new URL(v.url);}catch{return false;}
@@ -29,10 +31,10 @@
    }
    if(found.size)matches.push({item,hits:found.size});
   }
-  return matches.sort((a,b)=>b.hits-a.hits||(a.item.url<b.item.url?-1:a.item.url>b.item.url?1:0)).slice(0,({quick:3,standard:5,deep:8})[mode]||5).map(x=>x.item);
+  return matches.sort((a,b)=>b.hits-a.hits||(a.item.url<b.item.url?-1:a.item.url>b.item.url?1:0)).slice(0,({quick:3,standard:7,deep:12})[mode]||7).map(x=>x.item);
  }
  async function load(){
-  const limit=500000;
+  const limit=1500000;
   const r=await fetch('./academic-corpus.json',{credentials:'same-origin',signal:AbortSignal.timeout(7000)});
   if(!r.ok||!r.body||Number(r.headers.get('content-length'))>limit)throw Error('Academic corpus missing');
   const read=r.body.getReader(), d=new TextDecoder();let size=0,txt='';

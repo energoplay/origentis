@@ -41,7 +41,7 @@
    curve(651,0,1240,177,882,62,972,285,'#f3edfe');curve(772,0,1240,126,934,0,979,202,'#e9dfff');curve(887,0,1240,69,1016,76,1080,6,'#ddceff');
    curve(0,1647,full,1634,420,1880,652,1550,'#f3edfe');curve(0,1700,full,1675,420,1586,810,1822,'#e8ddff');
    logo(63,47);txt('Origentis',140,84,38,ink,800);txt('Проверка на заимствования',141,114,17,mute);
-   vr(445,50,73);txt('ОТЧЁТ О ПРОВЕРКЕ',475,80,23,ink,750);txt('УНИКАЛЬНОСТИ ТЕКСТА',475,111,21,ink,750);
+   vr(445,50,73);txt('ОТЧЁТ О ПРОВЕРКЕ',475,80,23,ink,750);txt('ТЕКСТОВЫХ СОВПАДЕНИЙ',475,111,21,ink,750);
    box(910,51,255,36,'#eee8ff','#e9e3fc');fit('№ '+(r.id||'—'),923,76,230,18,accent,720);fit(date(r.date),931,112,250,17,mute);
    divider(65,148,1110);
    box(67,175,82,82,'#f3eeff','#f0e9ff');txt('▤',89,223,31,accent,700);txt('ФАЙЛ',84,246,14,accent,700);
@@ -53,10 +53,10 @@
     let angle=-Math.PI/2;
     for(const k of Object.keys(labels)){const amount=Math.max(0,Math.min(100,Number(r.percent[k])||0))*Math.PI/50;if(amount>0){g.strokeStyle=colors[k];g.beginPath();g.arc(cx,cy,radius,angle+.009,angle+Math.max(.009,amount-.009));g.stroke();}angle+=amount}
    }
-   g.textAlign='center';txt(r.percent?pct(r.percent.original):'—',cx,cy+4,43,ink,770);txt('Оригинальность',cx,cy+37,19,mute,620);g.textAlign='left';
+   g.textAlign='center';txt(r.percent?pct(r.percent.original):'—',cx,cy+4,43,ink,770);txt('Без совпадений',cx,cy+37,19,mute,620);g.textAlign='left';
    Object.keys(labels).forEach((k,i)=>{const y=377+i*51;box(391,y-17,20,20,colors[k],colors[k]);fit(labels[k],427,y,280,18,ink,630);if(k==='self'&&!r.counts?.self){fit('Авторство не проверялось',709,y,173,16,mute);}else{fit(pct(r.percent?.[k]),709,y,105,22,ink,750);fit(val(r.counts?.[k]),819,y,75,18,mute);}if(i<3)divider(390,y+13,482)});
-   box(899,355,276,197,'#f4f0fe','#eee8fb');fit(r.percent?'Как читать результат':'Недостаточно данных',915,396,239,20,accent,740);
-   wrap(r.percent?'Доля текста без найденных совпадений только в проверенных источниках.':(r.incomplete_document?'Процент скрыт: не все страницы PDF прочитаны.':'Процент не вычислен: проверка не дала достаточного сравнения с источниками.'),915,435,238,19,4);
+   box(899,355,276,197,'#f4f0fe','#eee8fb');fit(r.percent?'Как читать результат':'Процент скрыт',915,396,239,20,accent,740);
+   wrap(r.score?.message||(r.percent?'Доля текста без найденных совпадений только в проверенных источниках.':'Процент не вычислен: не хватило данных для сравнения.'),915,430,238,17,5);
    txt('Информация о документе',67,627,30,ink,750);box(67,649,1108,105);
    const metrics=[['Страниц',r.pages],['Слов',r.words],['Символов с пробелами',r.chars_with_spaces],['Символов без пробелов',r.chars_without_spaces]];
    metrics.forEach(([k,v],i)=>{if(i)vr(67+i*277,668,62);fit(k,87+i*277,687,242,19,mute);fit(val(v),87+i*277,725,238,28,ink,750)});
@@ -64,10 +64,11 @@
    box(67,822,1108,128);
    const coverage=r.coverage||{};
    const distinct=new Set((r.matches||[]).map(m=>m.source_url||m.source_title||m.source_id).filter(Boolean));
-   const columns=[['Поиск по фрагментам',val(coverage.windows_searched)+' / '+val(coverage.windows_total)],['Источники с совпадениями',val(Number.isFinite(r.source_count)?r.source_count:distinct.size)],['Символов в расчёте',val(r.eligible)],['Подозрения',val((r.suspicions||[]).length)]];
+   const columns=[['Поиск по фрагментам',val(coverage.windows_searched)+' / '+val(coverage.windows_total)],['Источники с совпадениями',val(distinct.size)],['Символов в расчёте',val(r.eligible)],['Подозрения',val((r.suspicions||[]).length)]];
    columns.forEach(([k,v],i)=>{if(i)vr(67+i*277,839,56);fit(k,87+i*277,852,248,18,mute);fit(v,87+i*277,886,238,23,ink,750)});
    divider(83,906,1075);
-   fit((coverage.providers||[]).map(p=>String(p.name||p.label||p.id||p.provider||'Источник')+': '+providerStatus(p.state??p.status)).join('  ·  ')||'Активные источники не указаны',87,934,1060,17,mute);
+   if(coverage.sample_limit)fit('Фразам соответствуют полные тексты: '+val(coverage.windows_relevant)+' из '+val(coverage.windows_total)+' · разных подходящих веб-текстов: '+val(coverage.web_distinct_relevant),87,934,1060,17,mute);
+   else fit((coverage.providers||[]).map(p=>String(p.name||p.label||p.id||p.provider||'Источник')+': '+providerStatus(p.state??p.status)).join('  ·  ')||'Активные источники не указаны',87,934,1060,17,mute);
    const ms=r.matches||[];
    txt('Обнаруженные совпадения',67,998,30,ink,750);
    box(67,1020,1108,285,'#fbf9ff','#e6e0f6');

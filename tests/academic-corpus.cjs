@@ -18,11 +18,11 @@ const compile=()=>vm.runInNewContext(fs.readFileSync('academic-corpus.js','utf8'
 (async()=>{
  compile();
  const discover=context.self.OrigentisAcademic.corpus;
- assert.equal(corpus.items.length,6);
+ assert.equal(corpus.items.length,12);
  assert.equal(new Set(corpus.items.map(x=>x.doi)).size,corpus.items.length);
  for(const x of corpus.items){assert.equal(x.license,'https://creativecommons.org/licenses/by/4.0/');assert.ok(x.authors&&x.text.length>6000);}
  const [sources,states]=await discover(belarusian,'deep');
- assert.equal(states.length,2);
+ assert.equal(states.length,4);
  assert.ok(states.every(x=>x.state==='active'));
  const src=sources.find(x=>x.url==='https://journals.umcs.pl/sb/article/view/17257');
  assert.ok(src&&src.text.includes(belarusian));
@@ -37,10 +37,20 @@ assert r['percent']['borrowed']>95 and r['matches'][0]['source_access']=='full_t
  const sample=bg.text.split('\n').find(x=>x.length>300);
  const [bgFound]=await discover(sample,'standard');
  assert.ok(bgFound.some(x=>x.url===bg.url));
+ const bntu='Ячеистый бетон как негорючий минеральный звуко- и теплоизоляционный, а также конструкционный стеновой материал широко применяется в строительном производстве.';
+ const bsu='Graphene- and carbon-based structures attract much attention from researchers due to the strong influence of growth methods on their electrical and other properties.';
+ for(const [sample,url] of [[bntu,'https://sat.bntu.by/jour/article/view/2953'],[bsu,'https://elib.bsu.by/handle/123456789/338808']]){
+  const [results]=await discover(sample,'deep');
+  const match=results.find(x=>x.url===url);
+  assert.ok(match&&match.license_evidence===url, 'actual article and license: '+url);
+  execFileSync('python',['-c',py],{input:JSON.stringify([sample,[match]])});
+ }
+ const hacked=corpus.items.map(x=>({...x,license:'https://creativecommons.org/licenses/by-nc/4.0/'}));
+ assert.equal(context.self.OrigentisAcademic.rank({schema:1,items:hacked},bntu,'deep').length,0);
  assert.ok(!context.self.OrigentisAcademic.rank({items:[{...bg,url:'https://example.com/tool'}]},sample,'standard').length);
  assert.equal(sent,1,'immutable corpus can be reused within a worker');
  broken=true; compile();
  const [nothing,status]=await context.self.OrigentisAcademic.corpus(russian,'quick');
  assert.equal(nothing.length,0);assert.ok(status.every(x=>x.state==='unavailable'));
- console.log('PASS: 6 licensed academic works; RU + BE official sources; true matcher evidence; same-origin and failure.');
+ console.log('PASS: 12 CC BY academic works; original and new sources incl. BSU and BNTU; true matches; same-origin and failure.');
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -20,7 +20,16 @@ _KEYS = ('original','borrowed','quoted','self')
 _URL = re.compile(r'https?://[^\s<>"»]+', re.I)
 _REF = re.compile(r'\[(\d{1,4})\]')
 _CITATION = re.compile(r'^\s*(?:[,.;:]\s*)?\[(\d{1,4})\]')
-_QUOTES = re.compile(r'«([^«»\n]+)»|“([^“”\n]+)”|"([^"\n]+)"|„([^„“”\n]+)[“”]')
+# PDF visual wrapping adds individual newlines to what is one quoted span.
+# A blank line/form feed still bounds the span; malformed quotes stay bounded.
+def _quote_pattern(opening, forbidden, closing):
+    return opening+r"((?:(?!\n[^\S\n\f]*\n)[^"+forbidden+r"\f]){1,1800})"+closing
+
+_QUOTES = re.compile('|'.join(_quote_pattern(*pair) for pair in (
+    ('«','«»','»'),('“','“”','”'),('"','"','"'),('„','„“”','[“”]'))))
+_BIB_HEADING = re.compile(r'^\s*(?:библиография|список\s+(?:(?:использованных\s+)?(?:источников|литературы)|библиографических\s+ссылок)|літаратура|спіс\s+(?:(?:выкарыстаных\s+)?(?:крыніц|літаратуры))|references|bibliography|works cited)\s*[:.]?\s*$', re.I)
+_BIB_END = re.compile(r'^\s*(?:приложени[ея]|заключение|дадатак|дадаткі|высновы|appendi(?:x|ces)|conclusion)\b', re.I)
+_NUMBERED_REF = re.compile(r'^\s*(?:\[(\d{1,4})\]|(\d{1,4})\s*[.)])\s*(.*)')
 _BIB_ENTRY = re.compile(r'^\s*(?:\[\d{1,4}\]|\d{1,4}\s*[.)])\s*')
 _DOI = re.compile(r'10\.\d{4,9}/[^\s<>"»]+', re.I)
 _HYPHEN_WRAP = re.compile(r'(?<=[^\W\d_])[-\u2010]\n[ \t]*(?=[a-zа-яёў])', re.I)
@@ -94,15 +103,50 @@ def _bibliography_entry(text):
     return bool(_BIB_ENTRY.match(text) and (_URL.search(text) or _DOI.search(text)))
 
 
+def _parse_reference_lines(lines, *, strict):
+    """Read bounded line-wrap continuation, not a trailing run of arbitrary prose."""
+    entry = None
+    content = []
+    skipped = False
+    for line in lines:
+        if _BIB_END.match(line) or _BIB_HEADING.fullmatch(line):
+            break
+        m = _NUMBERED_REF.match(line)
+        if m:
+            number = m[1] or m[2]
+            if entry is not None:
+                yield entry, ' '.join(content)
+            if strict and int(number) != (int(entry) + 1 if entry is not None else 1):
+                return
+            entry, content, skipped = number, [m[3][:1200]], False
+        elif not line.strip():
+            # A separated paragraph is not a continuation of this entry.
+            skipped = True
+        elif entry is not None and not skipped and len(content) < 6 and sum(map(len,content))+len(line) <= 1200:
+            content.append(line.strip())
+        elif strict:
+            break
+    if entry is not None:
+        yield entry, ' '.join(content)
+
+
 def _reference_links(text, blocks):
     refs = defaultdict(list)
     for start,end,kind,_ in blocks:
-        if kind not in ('references','bibliography','bibliography_candidate'):
-            continue
-        for line in text[start:end].splitlines():
-            match = re.match(r'^\s*(?:\[(\d+)\]|(\d+)\s*[.)])\s*(.*)',line)
-            if match:
-                refs[match[1] or match[2]].append(match[3])
+        if kind in ('references','bibliography','bibliography_candidate'):
+            for number, content in _parse_reference_lines(text[start:end].splitlines(), strict=False):
+                refs[number].append(content)
+    # The browser PDF reader may only have page-level blocks. Look for an
+    # explicit terminal heading, not a generic numbered list. Restrict
+    # free-text fallback to ordered entries and to part of a bounded page tail.
+    if not any(_URL.search(item) or _DOI.search(item) for rows in refs.values() for item in rows):
+        lines = text.splitlines()
+        for i in range(len(lines)-1,-1,-1):
+            if not _BIB_HEADING.fullmatch(lines[i]):
+                continue
+            for number, content in _parse_reference_lines(lines[i+1:i+401], strict=True):
+                refs[number].append(content)
+            break
     return refs
 
 
@@ -111,9 +155,24 @@ def _citation_spans(text, blocks):
     spans = []
     for m in _QUOTES.finditer(text):
         start,end = next(m.span(i) for i in range(1,5) if m[i] is not None)
-        tail = text[m.end():m.end()+260].split('\n',1)[0].lstrip()
+        tail = re.split(r'\n[ \t]*\n|\f',text[m.end():m.end()+260],1)[0]
+        if re.match(r'^[ \t]*\n',tail):
+            # A visually wrapped reference may occupy its own next line.
+            # Do not attach a numbered paragraph to the previous quotation.
+            following = tail.split('\n',2)[1]
+            if not re.fullmatch(r'[ \t]*\[\d{1,4}\][ \t]*[.,;:]?[ \t]*',following):
+                continue
+        tail = tail.lstrip()
         n = _CITATION.match(tail)
-        support = ' '.join(refs[n[1]]) if n else (tail if re.match(r'^[,.;:]?\s*[\[(]?\s*(?:https?://|doi:)',tail,re.I) else '')
+        if n:
+            support = ' '.join(refs[n[1]])
+        else:
+            marker = re.match(r'^[,.;:]?[ \t]*[\[(]?[ \t]*(?:(doi:)[ \t]*)?',tail,re.I)
+            i = marker.end() if marker else 0
+            locator = _URL.match(tail,i) or (_DOI.match(tail,i) if marker and marker[1] else None)
+            # Later adjacent prose may contain unrelated links. A direct citation
+            # is supported only by its first immediately adjacent locator.
+            support = locator[0] if locator else ''
         if support:
             urls = {_urlkey(x[0]) for x in _URL.finditer(support)}
             dois = {x[0].rstrip('.,;)]').casefold() for x in _DOI.finditer(support)}

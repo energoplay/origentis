@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {plan, rankCandidates} from '../semantic-core.mjs';
+import {plan, rankCandidates, inferenceBatchSize} from '../semantic-core.mjs';
 const a='After the sprinkler failed in April, the archivists moved the surviving folios from the damp basement into a ventilated room on the second floor.';
 const b='Пасля паломкі распырсквальніка ў красавіку архівісты перанеслі ацалелыя рукапісы з вільготнага склепа ў вентыляванае памяшканне на другім паверсе.';
 const pad='🦉\n\n';
@@ -19,3 +19,11 @@ assert.equal(already.documents.length,0);
 const conflict=plan({text:a+' This report was formally filed in 1945 and signed by the chief municipal officer.'},[{text:b+' Гэтую справаздачу афіцыйна падаў у 1870 годзе і падпісаў начальнік мясцовага муніцыпальнага ўпраўлення.'}],[]);
 assert.equal(rankCandidates(conflict,{document:conflict.documents.map(()=>[1,0]),sources:conflict.sources.map(()=>[.99,.1])}).some(x=>x.text.includes('1945')),false);
 console.log('PASS: Unicode codepoint offsets, page, threshold, numeric conflict, exact-span exclusion, provenance');
+const large=Array.from({length:7},()=>({text:'Я'.repeat(630)}));
+const small=Array.from({length:7},()=>({text:'Я'.repeat(200)}));
+assert.equal(inferenceBatchSize(small,0,{}),2);
+assert.equal(inferenceBatchSize(large,0,{deviceMemory:2,hardwareConcurrency:4}),1);
+assert.equal(inferenceBatchSize(small,0,{deviceMemory:8,hardwareConcurrency:8}),4);
+assert.equal(inferenceBatchSize(large,0,{deviceMemory:8,hardwareConcurrency:8}),3);
+assert.equal(inferenceBatchSize(small,6,{deviceMemory:8,hardwareConcurrency:8}),1);
+console.log('PASS: conservative batches on phones, no loss of scheduled segments');

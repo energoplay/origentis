@@ -12,7 +12,8 @@ const en2='During the flood of 2017, engineers closed the bridge in Brest after 
 const be2='Падчас паводкі ў 2017 годзе інжынеры закрылі мост у Брэсце пасля выяўлення расколін у трох бетонных апорах і адкрылі яго пасля рамонту ў 2019 годзе.';
 const distractor='The museum staff requested archival supplies and donated manuscripts so the visitors could learn about the history of the village in the basement exhibit.';
 const modelDir=process.env.SEM_MODEL_DIR;
-if(modelDir&&!fs.existsSync('.test-model'))fs.symlinkSync(modelDir,'.test-model','dir');
+const fixtureCreated=Boolean(modelDir&&!fs.existsSync('.test-model'));
+if(fixtureCreated)fs.symlinkSync(require('node:path').resolve(modelDir),'.test-model','dir');
 const server=`from http.server import ThreadingHTTPServer,SimpleHTTPRequestHandler
 class Handler(SimpleHTTPRequestHandler):
  def end_headers(self):
@@ -24,11 +25,12 @@ const setup=spawn('python',['-c',server],{stdio:'ignore'});
  const b=await chromium.launch({executablePath:process.env.CHROMIUM,args:['--no-sandbox','--disable-dev-shm-usage']});
  try{
   const c=await b.newContext({viewport:{width:393,height:860}});
-  const egress=[];
+  const egress=[];let assetsOffline=false;
   await c.route('**/*',async r=>{
    const u=new URL(r.request().url());
    if(u.origin===origin)return r.continue();
    egress.push([u.href,r.request().method(),r.request().postData()]);
+   if(assetsOffline)return r.fulfill({status:503,headers:{'access-control-allow-origin':'*'}});
    if(!modelDir)return r.continue();
    const hf=u.hostname==='huggingface.co'&&u.pathname.startsWith('/Xenova/multilingual-e5-small/resolve/');
    const cdn=u.hostname==='cdn.jsdelivr.net';
@@ -47,19 +49,19 @@ const setup=spawn('python',['-c',server],{stdio:'ignore'});
   page.on('console',m=>{if(m.type()==='warning'||m.type()==='error')console.log(m.type()+': '+m.text());});
   await page.goto(origin);
   const started=Date.now();
-  const ret=await page.evaluate(async ({first,tr,ru,para,distractor,en2,be2})=>{
+  const {results:ret,stages}=await page.evaluate(async ({first,tr,ru,para,distractor,en2,be2})=>{
     const w=new Worker('./semantic-worker.mjs',{type:'module'});
     return new Promise((resolve,reject)=>{
      const timeout=setTimeout(()=>{w.terminate();reject(new Error('worker timeout'));},100000);
-     const results=[], payloads=[
+     const results=[], stages=[], payloads=[
       {document:{text:en2},sources:[{text:be2,title:'BY'},{text:distractor,title:'D'}]},
       {document:{text:ru},sources:[{text:tr,title:'BY'},{text:distractor,title:'D'}]},
       {document:{text:first},sources:[{text:para,title:'EN'},{text:distractor,title:'D'}]},
       {document:{text:first},sources:[{text:distractor,title:'D'}]}
      ];
      let i=0;
-     function send(){if(i>=payloads.length){clearTimeout(timeout);w.terminate();resolve(results);return;}w.postMessage({...payloads[i],matches:[],mode:'standard'});}
-     w.onmessage=e=>{if(e.data.state==='progress')return;results.push(e.data);i++;send();};
+     function send(){if(i>=payloads.length){clearTimeout(timeout);w.terminate();resolve({results,stages});return;}w.postMessage({...payloads[i],matches:[],mode:'standard'});}
+     w.onmessage=e=>{if(e.data.state==='progress'){stages.push(e.data.stage);return;}results.push(e.data);i++;send();};
      w.onerror=e=>reject(new Error(e.message));
      send();
     });
@@ -72,7 +74,10 @@ const setup=spawn('python',['-c',server],{stdio:'ignore'});
   assert.equal(ret[3].rows.length,0);
   assert.ok(egress.length>0&&egress.every(([url,m,body])=>m==='GET'&&!body&&!/sprinkler|рукапісы|подвала/i.test(decodeURIComponent(url))));
   console.log('PASS real model translation/paraphrase/negative control and only GET model asset traffic');
+  assert.ok(stages.some(x=>/Загрузка весов модели: \d+ из 113 МиБ/.test(x)),JSON.stringify(stages));
+  assert.ok(stages.some(x=>/фрагментов: \d+ из/.test(x)),JSON.stringify(stages));
   const before=egress.length;
+  assetsOffline=true;
   await page.locator('#local-corpus').uncheck();
   await page.locator('#document').setInputFiles({name:'ru.txt',mimeType:'text/plain',buffer:Buffer.from(ru)});
   await page.locator('#sources').setInputFiles({name:'be-source.txt',mimeType:'text/plain',buffer:Buffer.from(tr)});
@@ -84,6 +89,12 @@ const setup=spawn('python',['-c',server],{stdio:'ignore'});
   await page.locator('#run').click();
   await page.locator('#result').getByText(/Возможный перевод/).first().waitFor({timeout:110000});
   assert.equal(await page.locator('#result .metrics').first().innerText(),metrics);
-  console.log('PASS browser form opt-in; same percentages with and without semantic candidates');
+  assert.equal(egress.length,before,'all pinned files, including WASM and JS, should be available on the second run');
+  console.log('PASS warm run made zero model requests and preserved report percentages');
+  await page.evaluate(async()=>{for(const k of await caches.keys())await caches.delete(k);});
+  await page.locator('#run').click();
+  await page.locator('#result').getByText(/Смысловой и переводной анализ: недоступен/).waitFor({timeout:45000});
+  assert.equal(await page.locator('#result .metrics').first().innerText(),metrics);
+  console.log('PASS browser fallback preserves base report if cache and model server are unavailable');
  }finally{await b.close();}
-})().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>setup.kill());
+})().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{setup.kill();if(fixtureCreated)fs.unlinkSync('.test-model');});

@@ -114,6 +114,22 @@
    return [results,{name:uiCorpus,state:'active',sources:results.length,indexed:a.items.length}];
   } catch{return [[],{name:uiCorpus,state:'unavailable',sources:0}];}
  }
+ // Signals of topical relevance in successfully retrieved bodies, not evidence of copying.
+ // A hint must have at least three distinct non-generic query terms in a short context.
+ const coverageStop=new Set([...stop,...'все как что это для при или над без был была быть мы они нас его нее этот также якія гэтага гэтых будзь алё калі яны кожны was were been that this some have has each such those these where would could should which there their about they your our many will only more most very into over under than from them through'.split(' ')]);
+ function termsNearby(query,bodyWords){
+  const terms=new Set(wordlist(query).filter(t=>t.length>=4&&/\p{L}/u.test(t)&&!coverageStop.has(t)));
+  if(terms.size<3)return false;
+  const last=new Map();
+  for(let i=0;i<bodyWords.length;i++){
+   const term=bodyWords[i];
+   if(!terms.has(term))continue;
+   last.set(term,i);
+   for(const [key,pos] of last)if(i-pos>=30)last.delete(key);
+   if(last.size>=Math.max(3,Math.ceil(terms.size/2)))return true;
+  }
+  return false;
+ }
  function across(a,count){
   const n=Math.min(a.length,count);
   return new Set(Array.from({length:n},(_,i)=>a[n===1?Math.floor(a.length/2):Math.round(i*(a.length-1)/(n-1))]));
@@ -208,7 +224,27 @@
   if(!online)warnings.push('Фразы не отправлялись: внешний поиск выключен.');
   else if(!windows.length&&!citations.length)warnings.push('Не удалось выбрать безопасные короткие фрагменты для внешнего поиска.');
   else if(worked.size<windows.length||Object.values(states).some(s=>s.failed))warnings.push('Часть внешних запросов или полных текстов недоступна.');
-  return [sources,{providers:Object.values(states),warnings,windows_total:windows.length,windows_searched:worked.size,positions:windows.map((w,i)=>({start:w.start,end:w.end,page:w.page??null,checked:worked.has(i)})),semantic_state:'not_configured'}];
+  const selected=new Map(sources.map(v=>[v.url,v])), mapped=new Map(), cached=new Map(), relevantBodies=new Set();
+  for(let j=0;j<jobs.length;j++){
+   const [type,i]=jobs[j];if(type==='rfc')continue;
+   for(const x of (collected[j]||[])){
+    const url=typeof x==='string'?pmcURL(x):x.url, source=selected.get(url);
+    if(!source)continue;
+    if(!cached.has(url)){
+     const words=wordlist(source.text);
+     cached.set(url,{words,key:words.join(' ')});
+    }
+    const tokenBody=cached.get(url);
+    if(termsNearby(windows[i].query,tokenBody.words)){
+     mapped.set(i,true);relevantBodies.add(tokenBody.key);
+    }
+   }
+  }
+  const docLength=Array.from(doc).length||1;
+  const groups=new Set([...mapped.keys()].map(i=>Math.min(2,Math.floor(((windows[i].start+windows[i].end)/2)*3/docLength))));
+  return [sources,{providers:Object.values(states),warnings,windows_total:windows.length,windows_searched:worked.size,
+    windows_relevant:mapped.size,web_distinct_relevant:relevantBodies.size,regions_relevant:groups.size,
+    positions:windows.map((w,i)=>({start:w.start,end:w.end,page:w.page??null,checked:worked.has(i),relevant:mapped.has(i)})),semantic_state:'not_configured'}];
  }
  self.OrigentisSources={discover,corpus,localRank};
 })();

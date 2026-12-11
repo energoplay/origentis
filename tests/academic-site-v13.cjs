@@ -20,6 +20,16 @@ const server=spawn('python',['-m','http.server','8763','--bind','127.0.0.1'],{st
   await page.locator('#result').getByText(/Studia Białorutenistyczne .*1 текстов/).waitFor({timeout:40000});
   assert.equal(egress.length,0);
   assert.ok(await page.locator('#result a[href="https://journals.umcs.pl/sb/article/view/17257"]').count());
-  console.log('PASS: webpage local academic corpus source evidence on Belarusian fragment and zero egress');
+  for (const [label,url,copy] of [
+    [/Наука и техника.*БНТУ.*1 текстов/,'https://sat.bntu.by/jour/article/view/2953','Ячеистый бетон как негорючий минеральный звуко- и теплоизоляционный, а также конструкционный стеновой материал широко применяется в строительном производстве.'],
+    [/Репозиторий БГУ.*1 текстов/,'https://elib.bsu.by/handle/123456789/338808','Graphene- and carbon-based structures attract much attention from researchers due to the strong influence of growth methods on their electrical and other properties.'],
+  ]) {
+   await page.locator('#document').setInputFiles({name:'university-publication.txt',mimeType:'text/plain',buffer:Buffer.from(copy)});
+   await page.locator('#run').click();
+   await page.locator('#result').getByText(label).waitFor({timeout:40000});
+   assert.ok(await page.locator('#result a[href="'+url+'"]').count());
+  }
+  assert.equal(egress.length,0);
+  console.log('PASS: direct provider evidence for UMCS + BNTU + BSU in mobile browser; zero third-party requests.');
  }finally{await b.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>server.kill());

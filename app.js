@@ -107,19 +107,26 @@
    }catch(error){notice(error.message||'Не удалось удалить результат.',true);forget.disabled=false;}
   });
   actions.append(save,forget);top.append(meta,actions);panel.append(top);
+  if(r.score){
+   const scope=node('aside',r.score.state==='hidden'?'notes':'muted');
+   scope.id='score-scope';
+   scope.append(node('strong',null,r.score.state==='hidden'?'Общий процент не показан':r.score.state==='manual'?'Локальное сравнение':'Ограниченный поиск'),node('p',null,r.score.message));
+   panel.append(scope);
+  }
   if(r.percent){
    const grid=node('div','metrics');
-   for(const [k,l] of Object.entries(labels)){const div=node('div','metric');const unknownSelf=k==='self'&&!r.counts?.self;div.append(node('small',null,k==='original'?'Оригинальность':l),node('b',null,unknownSelf?'—':pct(r.percent[k])),node('small',null,unknownSelf?'Авторство не проверялось':val(r.counts?.[k])+' символов'));grid.append(div);}
+   for(const [k,l] of Object.entries(labels)){const div=node('div','metric');const unknownSelf=k==='self'&&!r.counts?.self;div.append(node('small',null,k==='original'?'Без найденных совпадений':l),node('b',null,unknownSelf?'—':pct(r.percent[k])),node('small',null,unknownSelf?'Авторство не проверялось':val(r.counts?.[k])+' символов'));grid.append(div);}
    const bar=node('div','meter');bar.setAttribute('aria-hidden','true');
    for(const k in labels){const i=node('i');i.style.width=Math.max(0,Math.min(100,Number(r.percent[k])||0))+'%';i.style.background=colors[k];bar.append(i);}
    panel.append(grid,bar);
-  }else panel.append(node('p','notes',r.incomplete_document?'Процент скрыт: не все страницы PDF прочитаны.':'Недостаточно данных для процента'));
+  }else if(!r.score)panel.append(node('p','notes',r.incomplete_document?'Процент скрыт: не все страницы PDF прочитаны.':'Недостаточно данных для процента'));
   panel.append(node('h4',null,'Информация о документе'));
   const grid=node('div','metrics');
   [['Страниц',r.pages],['Слов',r.words],['Символов с пробелами',r.chars_with_spaces],['Символов без пробелов',r.chars_without_spaces]].forEach(([l,v])=>{const div=node('div','metric');div.append(node('small',null,l),node('b',null,val(v)));grid.append(div);});
   panel.append(grid,node('h4',null,'Охват проверки'));
   const coverage=r.coverage||{};
   panel.append(node('p','muted','Фрагментов поиска: '+val(coverage.windows_searched)+' из '+val(coverage.windows_total)+' · полных текстов: '+val(coverage.full_texts)+' · символов в расчёте: '+val(r.eligible)));
+  if(coverage.sample_limit)panel.append(node('p','muted','Фрагментов с подходящими полными текстами: '+val(coverage.windows_relevant)+' из '+val(coverage.windows_total)+' · разных подходящих веб-текстов: '+val(coverage.web_distinct_relevant)+(Number.isFinite(coverage.pages_relevant)&&coverage.pages_selected?' · страниц с такими текстами: '+val(coverage.pages_relevant):'')));
   if(Number.isFinite(coverage.extracted_pages))panel.append(node('p','muted','Страницы с извлечённым текстом: '+val(coverage.extracted_pages)+' из '+val(r.pages)+(coverage.sample_limit?' · поиск по фразам: '+val(coverage.sampled_pages)+' из '+val(coverage.pages_selected)+' выбранных страниц':'')));
   const sources=node('div','sources');for(const p of coverage.providers||[]){sources.append(node('span',null,(p.name||p.label||p.id||p.provider||'Источник')+' — '+providerStatus(p.state??p.status)+(Number.isFinite(p.sources)?' · '+val(p.sources)+' текстов':'')+(Number.isFinite(p.candidates)?' · '+val(p.candidates)+' кандидатов':'')));}panel.append(sources);
   const sem=coverage.semantic_sampling;
@@ -129,7 +136,7 @@
   if(warning.length){const notes=node('ul','notes');warning.forEach(w=>notes.append(node('li',null,w)));panel.append(notes);}
   panel.append(node('h4',null,'Подтверждённые совпадения · '+val((r.matches||[]).length)));
   if(r.matches?.length)renderEvidence(panel,r.matches);else panel.append(node('p','muted','Подтверждённых совпадений нет в обработанных материалах.'));
-  if(r.suspicions?.length){panel.append(node('h4',null,'Требуют проверки · '+val(r.suspicions.length)),node('p','muted','Эти фрагменты не уменьшают показатель оригинальности.'));renderEvidence(panel,r.suspicions,true);}
+  if(r.suspicions?.length){panel.append(node('h4',null,'Требуют проверки · '+val(r.suspicions.length)),node('p','muted','Эти фрагменты не считаются подтверждёнными совпадениями и не меняют процент.'));renderEvidence(panel,r.suspicions,true);}
  }
  async function request(url,opts){
   const res=await window.OrigentisBrowserApi(url,{cache:'no-store',...opts});

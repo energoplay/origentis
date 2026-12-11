@@ -83,7 +83,7 @@ export function rankCandidates(packet,vectors){
    if([...numbers].some(n=>!as.has(n)))continue;
    if(dSurface===surface(s.text))continue;
    const score=dot(vectors.document[i],vectors.sources[j]);
-   console.info('semantic fixture score',translation,score);const floor=translation?.877:.89;
+   const floor=translation?.877:.89;
    if(!Number.isFinite(score)||score<floor)continue;
    if(!best||best.score<score){runner=best?.score||0;best={s,score,translation};}else runner=Math.max(runner,score);
   }
@@ -93,4 +93,18 @@ export function rankCandidates(packet,vectors){
   }
  }
  return result.sort((a,b)=>b.similarity-a.similarity||a.start-b.start).slice(0,20);
+}
+
+// Limit padding-heavy batches without dropping any of the selected evidence.
+export function inferenceBatchSize(segments,start,device={}){
+ const high=Number(device.deviceMemory)>4&&Number(device.hardwareConcurrency)>4;
+ const slots=high?4:2;
+ const budget=high?2500:1050;
+ let max=0,size=0;
+ while(size<slots&&start+size<segments.length){
+  const next=Math.max(max,Array.from(segments[start+size].text).length);
+  if(size&&next*(size+1)>budget)break;
+  size++;max=next;
+ }
+ return size;
 }

@@ -1,5 +1,5 @@
 'use strict';
-importScripts('./pyodide.js','./sources-v11.js','./academic-corpus.js');
+importScripts('./pyodide.js','./sources-v11.js','./academic-corpus.js','./score-policy.js');
 const readComponent = async path=>{
  const r=await fetch(path,{credentials:'same-origin'}); if(!r.ok)throw Error('Не удалось загрузить компоненты анализа.'); return r.text();
 };
@@ -53,6 +53,7 @@ self.onmessage=async({data})=>{
   for(const w of coverage.positions||[])if(w.checked&&w.page!=null)sampled.add(w.page);
   coverage.document_pages=document.pages??null;
   coverage.sample_limit=data.online?limit:0;
+  coverage.pages_relevant=new Set(coverage.positions.filter(x=>x.relevant&&x.page!=null).map(x=>x.page)).size;
   coverage.pages_selected=new Set(fragments.map(w=>w.page).filter(p=>p!=null)).size;
   coverage.extracted_pages=pages.size||null;coverage.sampled_pages=sampled.size;
   coverage.providers.unshift({name:'Локальные TXT',state:local.length?'active':'not_configured',sources:local.length});
@@ -73,16 +74,19 @@ json.dumps(a,ensure_ascii=False)
   coverage.semantic_state=data.useSemantic?'not_run':'disabled';
   const incomplete=Boolean(document.unreadable_pages?.length);
   if(incomplete)warnings.push('Процент для всего PDF не показан: не все страницы прочитаны. Подтверждённые совпадения из прочитанного текста сохранены.');
-  const base={...r,date:new Date().toISOString(),coverage,id:data.id,name:data.name,
-    version:'origentis-web-1.3',status:r.percent||incomplete?'completed_with_limits':'not_completed',
-    incomplete_document:incomplete,percent:incomplete?null:r.percent,
+  const explicit=local.filter(x=>(x.text.match(/[\p{L}\p{N}]+/gu)||[]).length>=8).length;
+  const score=self.OrigentisScorePolicy.evaluate({result:r,coverage,online:data.online,explicit,incomplete});
+  const base={...r,date:new Date().toISOString(),coverage,id:data.id,name:data.name,score,
+    version:'origentis-web-1.4',status:r.percent||incomplete?'completed_with_limits':'not_completed',
+    incomplete_document:incomplete,percent:score.state==='hidden'?null:r.percent,
+    counts:score.state==='hidden'?{...r.counts,original:null}:r.counts,
     warnings:[...new Set([...warnings,...(r.warnings||[])])]};
   if(data.useSemantic&&all.length){
    // A global timeout or unavailable model must never discard completed exact comparison.
    postMessage({state:'semantic_pending',result:base});
    const semantic=await new Promise(resolve=>{
     let w=null;const settle=result=>{clearTimeout(timer);w?.terminate();resolve(result);};
-    const timer=setTimeout(()=>settle({state:'unavailable',rows:[]}),100000);
+    const timer=setTimeout(()=>settle({state:'unavailable',rows:[]}),150000);
     try {
      w=new Worker(new URL('./semantic-worker.mjs',self.location.href),{type:'module'});
      w.onmessage=({data:event})=>{if(event.state==='progress')stages(event.stage);else settle(event);};
