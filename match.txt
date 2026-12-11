@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from hashlib import sha256
+from functools import lru_cache
 import re
 import unicodedata
 from urllib.parse import urlsplit
@@ -28,7 +29,7 @@ _FUZZY_LIMIT = 20_000
 _GRAM = 7
 _ENDPUNCT = frozenset('.!?,;:…')
 _VOWELS = re.compile(r'[аеёиоуыэюяіўaeiouy]')
-_ENDING = re.compile(r'(?:иями|ямі|амі|ями|ыми|ими|ого|аму|ому|ыми|ами|ого|его|его|ая|ае|ія|ая|ые|ыя|ие|іі|ымі|ое|ее|ий|ій|ый|эй|ых|іх|ой|ей|аў|оў|ям|ах|ам|ем|ия|ія|ье|ів|ов|ей|ем|ом|ую|юю|ям|ам|ся|цца|ы|і|е|а|у|ю|я|о|и|ь)$')
+_ENDING = re.compile(r'(?:иями|ямі|амі|ями|ыми|ими|ым|им|ого|аму|ому|ыми|ами|ого|его|его|ая|ае|ія|ая|ые|ыя|ие|іі|ымі|ое|ее|ий|ій|ый|эй|ых|іх|ой|ей|аў|оў|ям|ах|ам|ем|ия|ія|ье|ів|ов|ей|ем|ом|ую|юю|ям|ам|ся|цца|ы|і|е|а|у|ю|я|о|и|ь)$')
 _EN_END = re.compile(r'(?:ingly|edly|ing|ied|ed|es|s)$')
 
 
@@ -57,6 +58,7 @@ def _norm(s):
     return words
 
 
+@lru_cache(maxsize=16384)
 def _stem(token):
     if len(token) < 6:
         return token
@@ -172,11 +174,10 @@ def _exact_source(q_parts, src, warn):
         key = tuple(vals[j:j+_GRAM])
         if len(set(key)-_COMMON) >= 3 and len(index[key]) < 40:
             index[key].append(j)
-    for qt,lexdoc,dt,doc_rare_max in q_parts:
-        qs = [t[0] for t in qt]
+    for qt, qs, qgrams, lexdoc, dt, doc_rare_max in q_parts:
         previous = {}
-        for i in range(len(qs)-_GRAM+1):
-            js = index.get(tuple(qs[i:i+_GRAM]),())
+        for i, gram in enumerate(qgrams):
+            js = index.get(gram,())
             for j in js:
                 diag = j-i
                 if previous.get(diag,0) > i:
@@ -197,72 +198,129 @@ def _exact_source(q_parts, src, warn):
                     d += 1
                 if b-a < 40 or len({w for w in qs[x:u] if w not in _COMMON and len(w)>=4 and lex[w] <= 12 and lexdoc[w] <= doc_rare_max}) < 3:
                     continue
+                if _formula(qs[x:u]):
+                    continue
                 # A word-for-word fingerprint is evidence only for the full text we possess.
                 yield a,b,c,d,src
 
 
-def _sentence_index(src, mode):
+# These narrow patterns are generic boilerplate, not standalone proof.
+# They are not removed from larger copied passages.
+_FORMULA = (
+    re.compile(r'^в результате (?:проведенн(?:ого|ых) )?(?:исследовани[яй]|работы) были (?:сделаны|получены) (?:следующие )?(?:выводы|результаты)$'),
+    re.compile(r'^у выніку (?:праведзенага )?(?:даследавання|працы) былі (?:зроблены|атрыманы) (?:наступныя )?(?:вынікі|высновы)$'),
+    re.compile(r'^as a result of (?:this|the) (?:research|study|analysis) the following conclusions were (?:drawn|made)$')
+)
+
+def _formula(words):
+    return len(words)<19 and any(pattern.match(' '.join(words).replace('ё','е')) for pattern in _FORMULA)
+
+
+def _informative(words):
+    return frozenset(w for w in words if len(w)>=4 and w not in _COMMON)
+
+
+def _sentence_index(src, deep):
     st = src['text']
-    if mode=='quick':
-        return {},[]
     ix = defaultdict(list)
     seqs = []
+    prev = None
+    limited = False
+    def add(a,b,norms):
+        useful = _informative(norms)
+        if len(useful) < 4:
+            return
+        pos = len(seqs)
+        seqs.append((a,b,norms,useful))
+        for w in sorted(useful):
+            if len(ix[w]) <= 70:
+                ix[w].append(pos)
     for m in _SENT.finditer(st):
         ws = [t[0] for t in _norm(m[0])]
-        if 9 <= len(ws) <= 150:
-            norms = [_stem(w) for w in ws]
-            p = len(seqs)
-            seqs.append((m.start(),m.end(),ws,norms))
-            for w in set(norms)-_COMMON:
-                if len(w)>=4 and len(ix[w]) <= 70:
-                    ix[w].append(p)
+        if 5 <= len(ws) <= 150 and not _formula(ws):
+            norms = tuple(_stem(w) for w in ws)
+            add(m.start(),m.end(),norms)
+            # In deep mode index adjacent sentences too: a pasted clause may
+            # span punctuation that differs between document and source.
+            if deep and prev and len(prev[2])+len(norms) <= 100 and not _GAP.search(st,prev[1],m.start()):
+                add(prev[0],m.end(),prev[2]+norms)
+            prev=(m.start(),m.end(),norms)
             if len(seqs)>=_FUZZY_LIMIT:
+                limited=True
                 break
-    return ix,seqs
+        else:
+            prev=None
+    return ix,seqs,limited
 
 
-def _suspect(text, blocks, sources, mode, found, maxitems):
+def _suspect(text, blocks, sources, mode, found, maxitems, warn):
     if mode=='quick':
         return []
-    out = []
+    deep = mode=='deep'
     spans = [(x['start'],x['end']) for x in found]
     ends = [b for _,b in spans]
-    budget = 60_000 if mode=='deep' else 16_000
-    for src in sources:
-        ix,seqs = _sentence_index(src,mode)
-        for start,end,kind,page in blocks:
-            if kind in _IGNORE_KINDS or not ix:
+    queries = []
+    for start,end,kind,page in blocks:
+        if kind in _IGNORE_KINDS:
+            continue
+        for match in _SENT.finditer(text,start,end):
+            a,b = match.span()
+            q = bisect_right(ends,a)
+            if sum(_overlap((a,b),sp) for sp in spans[q:bisect_right(ends,b)+1]) >= (b-a)*0.82:
                 continue
-            for match in _SENT.finditer(text,start,end):
-                a,b = match.span()
-                q = bisect_right(ends,a)
-                if sum(_overlap((a,b), sp) for sp in spans[q:bisect_right(ends,b)+1]) >= (b-a)*0.82:
-                    continue
-                ws = [t[0] for t in _norm(match[0])]
-                if not 9<=len(ws)<=150:
-                    continue
-                norms = [_stem(w) for w in ws]
-                useful = {w for w in norms if len(w)>=4 and w not in _COMMON}
-                cand = Counter(j for w in useful for j in ix.get(w,()) if len(ix[w])<=65)
-                for j,k in cand.most_common(24 if mode=='deep' else 8):
-                    if budget <= 0:
-                        return out
-                    budget -= 1
-                    if k < (4 if mode=='deep' else 5):
-                        break
-                    sa,sb,swords,snorms=seqs[j]
-                    other={w for w in snorms if len(w)>=4 and w not in _COMMON}
-                    setscore=len(useful&other)/max(1,len(useful|other))
-                    if setscore < (0.50 if mode=='deep' else 0.62):
-                        continue
-                    seq=SequenceMatcher(None,norms,snorms,autojunk=False).ratio()
-                    if seq < (0.48 if mode=='deep' else 0.60) and setscore < .78:
-                        continue
-                    title,url,provider=_metadata(src)
-                    out.append({'start':a,'end':b,'page':page,'text':text[a:b], 'source_start':sa,'source_end':sb,'source_text':src['text'][sa:sb],'source_title':title,'source_url':url,'provider':provider,'kind':'lexical_candidate','similarity':round((setscore+seq)/2,4),'confidence':'candidate'})
-                    if len(out)>=maxitems: return out
+            ws = [t[0] for t in _norm(match[0])]
+            if not 9 <= len(ws) <= 150 or _formula(ws):
+                continue
+            norms=tuple(_stem(w) for w in ws)
+            useful = _informative(norms)
+            if len(useful)>=5:
+                queries.append((a,b,page,norms,useful))
+    if not queries:
+        return []
+    best = {}
+    budget = 60_000 if deep else 16_000
+    def finish():
+        return sorted(best.values(), key=lambda x:(-x['similarity'],x['start'],x['source_url']))[:maxitems]
+    for src in sources:
+        ix,seqs,clipped = _sentence_index(src,deep)
+        if clipped:
+            warn.add('Часть источника не проверена на изменённые фрагменты: достигнут лимит индекса предложений.')
+        if not ix:
+            continue
+        for a,b,page,norms,useful in queries:
+            # Sort because iteration of a set may depend on the process hash seed.
+            cand = Counter(j for w in sorted(useful) for j in ix.get(w,()) if len(ix[w])<=65)
+            for j,k in cand.most_common(24 if deep else 8):
+                if k < (5 if deep else 6):
                     break
-    return out
+                if budget <= 0:
+                    warn.add('Проверка изменённых фрагментов ограничена бюджетом сравнений.')
+                    return finish()
+                budget -= 1
+                sa,sb,snorms,other=seqs[j]
+                common=useful&other
+                setscore=len(common)/len(useful|other)
+                containment=len(common)/min(len(useful),len(other))
+                if setscore < (0.32 if deep else 0.44) or containment < (0.57 if deep else 0.65):
+                    continue
+                sm=SequenceMatcher(None,norms,snorms,autojunk=False)
+                ordered=sm.get_matching_blocks()
+                significant_ordered={w for m in ordered if m.size>=2 for w in norms[m.a:m.a+m.size] if w in common}
+                longest=max((m.size for m in ordered),default=0)
+                seq=sm.ratio()
+                # Topics alone do not count: require an ordered multi-token anchor
+                # or essentially the same distinctive tokens after reordering.
+                if not ((len(significant_ordered)>=(4 if deep else 5) and longest>=3 and seq>=(0.36 if deep else 0.44)) or (len(common)>=8 and setscore>=.78)):
+                    continue
+                title,url,provider=_metadata(src)
+                score=round((setscore+seq+containment)/3,4)
+                row={'start':a,'end':b,'page':page,'text':text[a:b], 'source_start':sa,'source_end':sb,'source_text':src['text'][sa:sb],'source_title':title,'source_url':url,'provider':provider,'kind':'lexical_candidate','similarity':score,'confidence':'candidate'}
+                key=(a,b)
+                if key not in best or score>best[key]['similarity']:
+                    best[key]=row
+    if len(best)>maxitems:
+        warn.add('В отчёте показаны наиболее сходные кандидаты; общий список сокращён.')
+    return finish()
 
 
 def _subtract(ranges, used):
@@ -320,7 +378,11 @@ def analyze(doc, sources, *, mode='standard'):
         doc_tokens.append([(w,p+prev,q+prev) for w,p,q in _norm(text[prev:b])])
     wordcounts=Counter(w for t in doc_tokens for w,_,_ in t)
     doc_rare_max=max(12,wordcounts.total()//900)
-    parts=[(t,wordcounts,text,doc_rare_max) for t in doc_tokens if len(t)>=_GRAM]
+    parts=[]
+    for t in doc_tokens:
+        if len(t)>=_GRAM:
+            q=tuple(w for w,_,_ in t)
+            parts.append((t,q,[q[i:i+_GRAM] for i in range(len(q)-_GRAM+1)],wordcounts,text,doc_rare_max))
     valid=[]
     for s in sorted((s for s in sources if isinstance(s.get('text'),str) and len(_WORD.findall(s['text'][:2500])) >= _GRAM),key=lambda x:(_dated(x.get('published')),*_metadata(x))):
         # Keep equal-text mirrors as alternative provenance and for citation recognition.
@@ -364,7 +426,7 @@ def analyze(doc, sources, *, mode='standard'):
             used=_union(i,j,used)
             matches.append({'start':i,'end':j,'page':page,'text':text[i:j],'source_start':c1,'source_end':d1,'source_text':src['text'][c1:d1],'source_title':title,'source_url':url,'provider':provider,'published':None if _dated(src.get('published'))=='9999-12-31' else src['published'],'detected_at':seen,'kind':kind,'match_type':'exact_normalized','similarity':1.0,'confidence':'confirmed_full_text','source_access':'full_text','evidence_document_start':a,'evidence_document_end':b,'evidence_source_start':c,'evidence_source_end':d,'characters':total,'document_share':round(100*total/eligible,4) if eligible else None})
     matches.sort(key=lambda m:(m['start'],m['end']))
-    suspects=_suspect(text, active, [mirrors[0] for mirrors in groups.values()], mode, matches, 225 if mode=='deep' else 100)
+    suspects=_suspect(text, active, [mirrors[0] for mirrors in groups.values()], mode, matches, 225 if mode=='deep' else 100, warnings)
     if not groups:
         warnings.add('Нет пригодных полнотекстовых источников: итоговый процент не вычислен.')
     warnings.add('Самоцитирование не определялось: авторство источников не подтверждено.')

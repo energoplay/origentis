@@ -1,72 +1,20 @@
 'use strict';
-importScripts('./pyodide.js');
+importScripts('./pyodide.js','./sources-v11.js');
 const readComponent = async path=>{
  const r=await fetch(path,{credentials:'same-origin'}); if(!r.ok)throw Error('Не удалось загрузить компоненты анализа.'); return r.text();
 };
 const stages=s=>postMessage({state:'running',stage:s});
-const hosts = {wiki:'wikipedia.org',library:'wikisource.org'};
-async function getWiki(window,type){
- const lang=['ru','be','en','uk','pl'].includes(window.lang)?window.lang:'ru';
- const domain=lang+'.'+hosts[type];
- const u=new URL('https://'+domain+'/w/api.php');
- const params=new URLSearchParams({action:'query',format:'json',formatversion:'2',origin:'*',
-   generator:'search',gsrsearch:type==='wiki'?'"'+window.query+'"':window.query,gsrnamespace:'0',
-   gsrlimit:type==='wiki'?'2':'1',prop:'extracts|info',explaintext:'1',exsectionformat:'plain',inprop:'url',redirects:'1',maxlag:'5'});
- u.search=params;
- const response=await fetch(u,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(10500)});
- if(!response.ok)throw Error('Источник временно недоступен');
- const body=await response.json();if(body.error)throw Error('Ошибка источника');
- return (body?.query?.pages||[]).flatMap(article=>{
-   if(typeof article.extract!=='string'||article.extract.length<120||typeof article.fullurl!=='string')return [];
-   let url;try{url=new URL(article.fullurl);}catch{return [];}
-   if(url.host!==domain||url.protocol!=='https:')return [];
-   return [{title:article.title||domain,url:url.href,text:article.extract.slice(0,280000),provider:type==='wiki'?'Википедия':'Викитека'}];
- });
-}
-async function discover(windows, online, mode){
- const labels={wiki:'Википедия',library:'Викитека'}, states={}, sources=[], worked=new Set();
- const candidateCap={quick:8,standard:16,deep:28}[mode];
- const entries=Object.keys(labels); const calls=[];
- for(const type of entries){
-  states[type]={name:labels[type],state:online?'limited':'disabled',sources:0,queries:0,failed:0};
-  if(online) for(let i=0;i<windows.length;i++) if(type==='wiki'||mode==='deep'||i%2===0) calls.push([type,i]);
- }
- let cursor=0;
- const results=new Array(calls.length);
- await Promise.all(Array.from({length:Math.min(4,calls.length)},async ()=>{
-  for(let n=cursor++;n<calls.length;n=cursor++){
-   const [type,i]=calls[n];
-   try{const values=await getWiki(windows[i],type);states[type].queries++;worked.add(i);results[n]=values;}
-   catch{states[type].failed++;}
-  }
- }));
- const seen=new Set();
- for(const group of results)for(const article of group||[]){
-  if(sources.length>=candidateCap)break;
-  if(seen.has(article.url))continue;
-  seen.add(article.url);sources.push(article);
- }
- for(const type of entries){
-  const row=states[type];
-  if(online&&windows.length)row.state=row.queries?(row.failed?'limited':'active'):'unavailable';
-  row.sources=sources.filter(s=>s.provider===row.name).length;
- }
- const warnings=[];
- if(!online)warnings.push('Фразы не отправлялись: поиск по внешним источникам выключен.');
- else if(!windows.length)warnings.push('Не удалось выбрать безопасные короткие фрагменты для внешнего поиска.');
- else if(worked.size<windows.length||Object.values(states).some(s=>s.failed))warnings.push('Часть внешних запросов недоступна.');
- return [sources,{providers:Object.values(states),warnings,windows_total:windows.length,windows_searched:worked.size,semantic_state:'not_configured'}];
-}
 self.onmessage=async({data})=>{
  try{
   stages('Запускаем локальное ядро анализа');
-  const [py,matcher,extractor,positioner]=await Promise.all([
-    loadPyodide({indexURL:new URL('./',self.location.href).href}), readComponent('match.txt'),readComponent('extract.txt'),readComponent('windows.txt')
+  const [py,matcher,extractor,positioner,pmcReader]=await Promise.all([
+    loadPyodide({indexURL:new URL('./',self.location.href).href}), readComponent('match.txt'),readComponent('extract.txt'),readComponent('windows.txt'),readComponent('pmc-reader.txt')
   ]);
   py.FS.writeFile('/tc_match.py',matcher);
   py.FS.writeFile('/tc_extract.py',extractor);
   py.FS.writeFile('/tc_windows.py',positioner);
-  py.runPython("import sys, json, re, hashlib\nsys.path.insert(0,'/')\nfrom tc_extract import extract\nfrom tc_match import analyze\nfrom tc_windows import windows");
+  py.FS.writeFile('/tc_pmc.py',pmcReader);
+  py.runPython("import sys, json, re, hashlib\nsys.path.insert(0,'/')\nfrom tc_extract import extract\nfrom tc_match import analyze\nfrom tc_windows import windows\nfrom tc_pmc import read_pmc");
   const mode=['quick','standard','deep'].includes(data.mode)?data.mode:'standard',limit={quick:4,standard:8,deep:16}[mode];
   async function extractFile(file){
    py.FS.writeFile('/document-buffer.bin',new Uint8Array(await file.arrayBuffer()));
@@ -88,13 +36,25 @@ self.onmessage=async({data})=>{
   }
   py.globals.set('check_text',document.text);py.globals.set('search_limit',limit);
   const fragments=data.online?JSON.parse(py.runPython("json.dumps(windows(check_text, search_limit),ensure_ascii=False)")):[];
-  if(data.online)stages('Ищем доступные тексты в Википедии и Викитеке');
-  const [remote,coverage]=await discover(fragments,data.online,mode);
+  if(data.online)stages('Ищем доступные полные тексты источников');
+  const parser=xml=>{
+   py.globals.set('pmc_xml',xml);
+   try{return JSON.parse(py.runPython("json.dumps(read_pmc(pmc_xml),ensure_ascii=False)"));}
+   finally{py.globals.delete('pmc_xml');}
+  };
+  const corpusPromise=data.useCorpus?self.OrigentisSources.corpus(document.text,mode):Promise.resolve([[],{name:'Белорусские темы · локальный индекс',state:'disabled',sources:0}]);
+  const [[remote,coverage],[indexed,indexState]]=await Promise.all([
+   self.OrigentisSources.discover(fragments,data.online,mode,document.text,parser),corpusPromise]);
+  coverage.providers.unshift(indexState);
+  const pages=new Set(), sampled=new Set();
+  for(const block of document.blocks||[])if(block.page!=null)pages.add(block.page);
+  for(const w of coverage.positions||[])if(w.checked)for(const b of document.blocks||[])if(b.page!=null&&w.start<b.end&&w.end>b.start)sampled.add(b.page);
+  coverage.extracted_pages=pages.size||null;coverage.sampled_pages=sampled.size;
   coverage.providers.unshift({name:'Локальные TXT',state:local.length?'active':'not_configured',sources:local.length});
-  const all=[...new Map([...remote,...local].map(x=>[x.url,x])).values()];
+  const all=[...new Map([...remote,...indexed,...local].map(x=>[x.url,x])).values()];
   coverage.full_texts=all.length;
   warnings.push(...coverage.warnings);
-  warnings.push('Веб-версия: общий веб-поиск, OCR и локальная модель перевода не подключены.');
+  warnings.push('Веб-версия: поиск ограничен указанными источниками; общего веб-индекса и модели перевода нет.');
   stages('Сопоставляем текст и проверяем совпадения');
   py.globals.set('tc_data',JSON.stringify({document,all,mode}));
   const r=JSON.parse(py.runPython(`
@@ -106,7 +66,7 @@ a.update(pages=d.get('pages'),words=len(re.findall(r"[^\\W_]+(?:[-’'][^\\W_]+)
 json.dumps(a,ensure_ascii=False)
 `));
   postMessage({state:'done',result:{...r,date:new Date().toISOString(),coverage,id:data.id,name:data.name,
-    version:'origentis-web-1.0',status:r.percent?'completed_with_limits':'not_completed',
+    version:'origentis-web-1.1',status:r.percent?'completed_with_limits':'not_completed',
     warnings:[...new Set([...warnings,...(r.warnings||[])])]}});
  }catch(err){
   const msg=String(err.message||err);

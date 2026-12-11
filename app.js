@@ -2,7 +2,7 @@
 (() => {
  const $=id=>document.getElementById(id);
  const {pdfFromCanvas,drawReport,val,pct,date,labels,colors,status,providerStatus,semanticStatus}=window.OrigentisReport;
- const ext=/\.(?:pdf|docx|txt|odt)$/i;
+ const ext=/\.(?:pdf|docx|txt|odt|png|jpe?g|webp)$/i;
  const limit=20*1024*1024;
  const history=new Map();
  let file=null, busy=false, latest=null;
@@ -24,7 +24,7 @@
  function notice(s,error=false){const e=$('status');e.hidden=!s;e.textContent=s;e.classList.toggle('error',error)}
  function fileSelect(f){
   file=null;
-  if(f&&!ext.test(f.name)){notice('Выберите PDF с текстом, DOCX, TXT или ODT.',true);$('document').value='';}
+  if(f&&!ext.test(f.name)){notice('Выберите PDF, DOCX, TXT, ODT или изображение.',true);$('document').value='';}
   else if(f&&(!f.size||f.size>limit)){notice('Файл пустой или больше 20 МиБ.',true);$('document').value='';}
   else{file=f||null;notice('')}
   $('selection').textContent=file?file.name+' · '+((file.size>=1048576)?val(file.size/1048576)+' МБ':val(Math.max(1,Math.round(file.size/1024)))+' КБ'):'';
@@ -118,6 +118,7 @@
   panel.append(grid,node('h4',null,'Охват проверки'));
   const coverage=r.coverage||{};
   panel.append(node('p','muted','Фрагментов поиска: '+val(coverage.windows_searched)+' из '+val(coverage.windows_total)+' · полных текстов: '+val(coverage.full_texts)+' · символов в расчёте: '+val(r.eligible)));
+  if(Number.isFinite(coverage.extracted_pages))panel.append(node('p','muted','Страницы с извлечённым текстом: '+val(coverage.extracted_pages)+' из '+val(r.pages)+' · страницы, откуда успешно опрашивались внешние источники: '+val(coverage.sampled_pages)));
   const sources=node('div','sources');for(const p of coverage.providers||[]){sources.append(node('span',null,(p.name||p.label||p.id||p.provider||'Источник')+' — '+providerStatus(p.state??p.status)+(Number.isFinite(p.sources)?' · '+val(p.sources)+' текстов':'')));}panel.append(sources);
   if(coverage.semantic_state)panel.append(node('p','muted','Смысловой и переводной анализ: '+semanticStatus(coverage.semantic_state)+(Number.isFinite(coverage.semantic_candidates)?' · кандидатов: '+val(coverage.semantic_candidates):'')));
   const warning=Array.from(new Set([...(r.warnings||[]),...(coverage.warnings||[])].filter(x=>typeof x==='string'&&x.trim())));
@@ -141,6 +142,8 @@
   const data=new FormData();
   data.append('document',file,file.name);data.append('mode',$('mode').value);
   if($('external').checked)data.append('allow_external','1');
+  if($('scan-ocr').checked)data.append('scan_ocr','1');
+  if($('local-corpus').checked)data.append('local_corpus','1');
   for(const f of Array.from($('sources').files).slice(0,5))data.append('sources',f,f.name);
   latest=null;$('result').hidden=true;$('result').replaceChildren();$('empty-report').hidden=false;
   busyState(true);notice('Читаем документ на устройстве…');

@@ -43,17 +43,19 @@
 <div class="upload" id="drop">
 <div class="upload-icon"><svg><use href="#upload"/></svg></div>
 <h2>Загрузите файл или перетащите его сюда</h2>
-<p>PDF с текстом, DOCX, TXT, ODT · до 20 МиБ</p>
+<p>PDF, DOCX, TXT, ODT, изображения · до 20 МиБ</p>
 <label class="button primary file-button" for="document"><span aria-hidden="true">＋</span> Выбрать файл</label>
-<input id="document" class="file-input" type="file" accept=".pdf,.docx,.txt,.odt" name="document">
+<input id="document" class="file-input" type="file" accept=".pdf,.docx,.txt,.odt,.png,.jpg,.jpeg,.webp" name="document">
 <p id="selection" class="selection" aria-live="polite"></p>
 </div>
 <div class="control">
 <div class="control-top"><label for="mode">Глубина поиска</label>
 <select id="mode" name="mode"><option value="quick">Быстрая</option><option value="standard" selected>Стандартная</option><option value="deep">Глубокая</option></select>
 <button class="button primary" id="run" type="submit" disabled>Начать проверку</button></div>
-<label class="consent"><input type="checkbox" id="external"> Искать в Википедии и Викитеке: разрешаю отправлять короткие фрагменты</label>
-<details><summary>Свои источники и конфиденциальность</summary><p>Проверка идёт прямо в браузере. Без согласия текст никуда не отправляется. Для сравнения без интернета добавьте свои TXT-источники. Для сканов используйте версию для ПК с OCR.</p>
+<label class="consent"><input type="checkbox" id="external"> Искать в открытых базах: разрешаю отправлять короткие фрагменты</label>
+<label class="consent"><input type="checkbox" id="scan-ocr" checked> Распознавать сканированные страницы PDF на устройстве</label>
+<label class="consent"><input type="checkbox" id="local-corpus" checked> Сравнить с локальной коллекцией о Беларуси (без отправки текста)</label>
+<details><summary>Свои источники и конфиденциальность</summary><p>Проверка идёт прямо в браузере. Без согласия текст никуда не отправляется. Для сравнения без интернета добавьте свои TXT-источники. Сканы распознаются локально. Для больших сканов действует лимит; пропущенные страницы отмечаются в отчёте.</p>
 <label for="sources">Добавить до пяти известных источников (TXT до 2 МБ каждый, только для этой проверки)</label>
 <input id="sources" type="file" accept=".txt,text/plain" multiple></details>
 </div>
@@ -61,7 +63,7 @@
 <p id="status" class="status" role="status" hidden></p>
 <section class="tiles" aria-label="Как работает проверка">
 <article><i><svg><use href="#layers"/></svg></i><div><b>Ваши коллекции</b><small>Сравнение с добавленными текстами</small></div></article>
-<article><i><svg><use href="#globe"/></svg></i><div><b>Википедия и Викитека</b><small>Только с разрешения</small></div></article>
+<article><i><svg><use href="#globe"/></svg></i><div><b>Открытые источники</b><small>Только с разрешения</small></div></article>
 <article><i><svg><use href="#file"/></svg></i><div><b>Доказательства</b><small>Фрагменты и ссылки</small></div></article>
 <article><i><svg><use href="#bolt"/></svg></i><div><b>PDF-отчёт</b><small>Результаты и ограничения</small></div></article>
 </section>

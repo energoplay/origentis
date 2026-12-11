@@ -1,0 +1,163 @@
+'use strict';
+(() => {
+ const labels={wiki:'Википедия',library:'Викитека',pmc:'PubMed Central',rfc:'RFC Editor'};
+ const domains={wiki:'wikipedia.org',library:'wikisource.org'};
+ const uiCorpus='Белорусские темы · локальный индекс';
+ const stop=new Set('на по из и или для этот это такое также была были after that with from about house their гэты гэта гэтых яна яны сваё былі часам'.split(' '));
+ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ const wordlist=t=>Array.from(t.normalize('NFKC').toLowerCase().replace(/ё/g,'е').matchAll(/[\p{L}\p{N}]+/gu),m=>m[0]);
+
+ async function readResponse(url,max,attempts=1){
+  for(let n=0;n<attempts;n++){
+   const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(8500)});
+   if(!response.ok){
+    if(n===0&&attempts>1&&[502,503,504].includes(response.status)){await sleep(330);continue;}
+    throw new Error('HTTP '+response.status);
+   }
+   if(Number(response.headers.get('content-length'))>max)throw new Error('Source limit');
+   const rd=response.body?.getReader();
+   if(!rd)throw new Error('Source stream unavailable');
+   let size=0,txt='';const dec=new TextDecoder();
+   try{
+    while(true){
+     const x=await rd.read();if(x.done)return txt+dec.decode();
+     size+=x.value.byteLength;if(size>max)throw new Error('Source limit');txt+=dec.decode(x.value,{stream:true});
+    }
+   }finally{await rd.cancel().catch(()=>{});}
+  }
+ }
+ const json=async (u,max=950000,attempts=1)=>JSON.parse(await readResponse(u,max,attempts));
+ function wikiParams(window,type,useTerms=false){
+   const lang=['ru','be','en','uk','pl'].includes(window.lang)?window.lang:'ru';
+   const domain=lang+'.'+domains[type];
+   const p={action:'query',format:'json',formatversion:'2',origin:'*',
+     generator:'search',gsrsearch:useTerms?window.keywords:'"'+window.query+'"',gsrnamespace:'0',
+     gsrlimit:type==='wiki'?'2':'1',prop:'extracts|info',explaintext:'1',exsectionformat:'plain',inprop:'url',redirects:'1',maxlag:'5'};
+   return [domain,'https://'+domain+'/w/api.php?'+new URLSearchParams(p)];
+ }
+ async function wiki(window,type,mode){
+  const pull=async(terms)=>{
+   const [domain,url]=wikiParams(window,type,terms);
+   const v=await json(url,950000,mode==='deep'?2:1);
+   if(v.error)throw new Error('MediaWiki API '+String(v.error.code));
+   return (v?.query?.pages||[]).flatMap(article=>{
+     if(typeof article.extract!=='string'||article.extract.length<120||article.extract.length>280000||typeof article.fullurl!=='string')return [];
+     let u;try{u=new URL(article.fullurl);}catch{return [];}
+     if(u.host!==domain||u.protocol!=='https:'||u.username||u.password)return [];
+     return [{title:article.title||domain,url:u.href,text:article.extract,provider:labels[type],revision_at:article.touched||null}];
+   });
+  };
+  const full=await pull(false);
+  if(!full.length&&mode==='deep'&&window.keywords){
+   try{return await pull(true);}catch{return full;}
+  }
+  return full;
+ }
+ let lastNcbi=0;
+ async function ncbi(path,params){
+  // Fewer than three requests per second without an API key.
+  const due=Math.max(Date.now(),lastNcbi+390);lastNcbi=due;
+  await sleep(Math.max(0,due-Date.now()));
+  return await readResponse('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'+path+'?'+new URLSearchParams({db:'pmc',tool:'origentis',...params}),1800000,1);
+ }
+ async function pmc(window){
+  const j=JSON.parse(await ncbi('esearch.fcgi',{term:'"'+window.query+'" AND open access[filter]',retmode:'json',retmax:2}));
+  if(j.error||!Array.isArray(j.esearchresult?.idlist)) throw new Error('Invalid PMC search');
+  return j.esearchresult.idlist.map(String).filter(x=>/^\d{1,12}$/.test(x));
+ }
+ async function rfc(num){
+  const url='https://www.rfc-editor.org/rfc/rfc'+num+'.txt';
+  const text=await readResponse(url,750000,1);
+  if(!new RegExp('(?:RFC|Request for Comments:)\\s*'+num+'\\b','i').test(text.slice(0,8000)))throw new Error('Invalid RFC response');
+  return {title:'RFC '+num,url,text,provider:labels.rfc};
+ }
+ function rfcIDs(text){
+  return [...new Set(Array.from(text.matchAll(/\bRFC[ \t-]*([1-9]\d{0,4})\b/gi),m=>m[1]))].slice(0,4);
+ }
+ function localRank(corpus,text,limit){
+   const source=wordlist(text);const grams=new Set();
+   for(let i=0;i+8<=source.length;i++){
+    const g=source.slice(i,i+8);
+    if(new Set(g.filter(x=>x.length>=4&&!stop.has(x))).size>=3)grams.add(g.join(' '));
+   }
+   const matches=[];
+   for(const v of (corpus?.items||[]).slice(0,140)){
+    if(typeof v.text!=='string'||typeof v.url!=='string'||v.text.length>125000)continue;
+    let u;try{u=new URL(v.url);}catch{continue;}
+    if(u.protocol!=='https:'||!/^(be|ru|en)\.wikipedia\.org$/.test(u.host))continue;
+    const w=wordlist(v.text);let hits=0;
+    for(let i=0;i+8<=w.length;i++) if(grams.has(w.slice(i,i+8).join(' ')))hits++;
+    if(hits)matches.push({v,hits});
+   }
+   return matches.sort((a,b)=>b.hits-a.hits||(a.v.url<b.v.url?-1:1)).slice(0,limit).map(x=>x.v);
+ }
+ async function corpus(text,mode){
+  try{
+   const r=await fetch('./public-corpus.json',{credentials:'same-origin',signal:AbortSignal.timeout(7000)});
+   if(!r.ok)throw Error('Local corpus not served');
+   const a=await r.json();if(!Array.isArray(a.items)||a.items.length<1)throw Error('Corpus missing');
+   const results=localRank(a,text,{quick:4,standard:7,deep:10}[mode]);
+   return [results,{name:uiCorpus,state:'active',sources:results.length,indexed:a.items.length}];
+  } catch{return [[],{name:uiCorpus,state:'unavailable',sources:0}];}
+ }
+ async function discover(windows,online,mode,doc,parsePMC){
+  const budget={quick:8,standard:18,deep:30}[mode];
+  const states=Object.fromEntries(Object.keys(labels).map(key=>[key,{name:labels[key],state:online?'not_applicable':'disabled',sources:0,queries:0,failed:0}]));
+  const jobs=[],worked=new Set(), sourceIDs=[], sources=[],warnings=[];
+  const citations=online?rfcIDs(doc):[];
+  if(online){
+   const eligible=windows.map((w,i)=>w.lang==='en'?i:-1).filter(i=>i>=0);
+   const subset=eligible.filter((_,i)=>mode==='deep'||i===0||i===eligible.length-1).slice(0,mode==='deep'?6:2);
+   for(let i=0;i<windows.length;i++){
+    jobs.push(['wiki',i]);
+    if(mode==='deep'||i%2===0)jobs.push(['library',i]);
+    if(subset.includes(i))jobs.push(['pmc',i]);
+   }
+   for(const n of citations)jobs.push(['rfc',n]);
+  }
+  const collected=new Array(jobs.length);let next=0;
+  await Promise.all(Array.from({length:Math.min(5,jobs.length)},async ()=>{
+   for(let n=next++;n<jobs.length;n=next++){
+    const [type,i]=jobs[n];
+    try{
+     if(type==='pmc')collected[n]=await pmc(windows[i]);
+     else if(type==='rfc')collected[n]=[await rfc(i)];
+     else collected[n]=await wiki(windows[i],type,mode);
+     states[type].queries++;
+     if(type!=='rfc')worked.add(i);
+    }catch{states[type].failed++;}
+   }
+  }));
+  const pools={wiki:[],library:[],pmc:[],rfc:[]};
+  for(let i=0;i<jobs.length;i++){
+   const type=jobs[i][0];
+   if(type==='pmc')sourceIDs.push(...(collected[i]||[]));else pools[type].push(...(collected[i]||[]));
+  }
+  const explicitPMC=online?Array.from(doc.matchAll(/\bPMC[ \t-]*([1-9]\d{4,11})\b/gi),m=>m[1]).slice(0,5):[];
+  const uniqIDs=[...new Set([...explicitPMC,...sourceIDs])].slice(0,mode==='deep'?5:3);
+  if(uniqIDs.length){
+   try{
+    const xml=await ncbi('efetch.fcgi',{id:uniqIDs.join(','),retmode:'xml'});
+    const found=parsePMC(xml);states.pmc.queries++;
+    if(!Array.isArray(found))throw new Error('Invalid PMC full text');
+    // Keep only openly licensed journal text; metadata and abstract are not sources.
+    pools.pmc.push(...found.filter(s=>uniqIDs.some(id=>s.url===('https://pmc.ncbi.nlm.nih.gov/articles/PMC'+id+'/'))));
+    if(pools.pmc.length<uniqIDs.length)states.pmc.failed++;
+   }catch{states.pmc.failed++;}
+  }
+  const seen=new Set(), schedule=['rfc','pmc','wiki','library'];
+  while(sources.length<budget&&schedule.some(t=>pools[t].length)){
+   for(const t of schedule){
+    let x;
+    do{x=pools[t].shift();}while(x&&seen.has(x.url));
+    if(x&&sources.length<budget){seen.add(x.url);sources.push(x);states[t].sources++;}
+   }
+  }
+  for(const s of Object.values(states))if(online&&(s.queries||s.failed))s.state=s.queries?(s.failed?'limited':'active'):'unavailable';
+  if(!online)warnings.push('Фразы не отправлялись: внешний поиск выключен.');
+  else if(!windows.length&&!citations.length)warnings.push('Не удалось выбрать безопасные короткие фрагменты для внешнего поиска.');
+  else if(worked.size<windows.length||Object.values(states).some(s=>s.failed))warnings.push('Часть внешних запросов или полных текстов недоступна.');
+  return [sources,{providers:Object.values(states),warnings,windows_total:windows.length,windows_searched:worked.size,positions:windows.map((w,i)=>({start:w.start,end:w.end,checked:worked.has(i)})),semantic_state:'not_configured'}];
+ }
+ self.OrigentisSources={discover,corpus,localRank};
+})();
