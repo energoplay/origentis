@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Origentis — проверка на заимствования</title>
+<link rel="stylesheet" href="./styles.css"><script defer src="./report.js"></script><script defer src="./browser-api.js"></script><script defer src="./app.js"></script>
+</head><body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<symbol id="logo" viewBox="0 0 48 48"><path d="M17 7h24a2 2 0 0 1 1.9 2.6l-7 21a2 2 0 0 1-1.9 1.4H10m2-14h22a2 2 0 0 1 1.9 2.7l-6 18a2 2 0 0 1-1.9 1.3H5a2 2 0 0 1-1.9-2.7l5.4-16.5A3 3 0 0 1 11.4 18m4-8L13 17m3 8h13m-16 7h11" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="home" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8v9h-6v-6H9v6H3z"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 12h8m-8 4h8"/></symbol>
+<symbol id="chart" viewBox="0 0 24 24"><path d="M3 20h18M6 17v-6m6 6V7m6 10V3"/></symbol>
+<symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5m0 3h.01"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="3"/><path d="M8 10V8a4 4 0 0 1 8 0v2m-4 5v2"/></symbol>
+<symbol id="upload" viewBox="0 0 24 24"><path d="M4 13v6a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-6M12 16V4m-5 5 5-5 5 5"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m6 12 4 4 8-8"/></symbol>
+<symbol id="layers" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5m-18 4 9 5 9-5"/></symbol>
+<symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
+<symbol id="bolt" viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-12h-7z"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M12 3v14m-5-5 5 5 5-5M4 21h16"/></symbol>
+</svg>
+<a class="skip" href="#main">К проверке</a>
+<div class="layout">
+<aside class="side">
+<a class="brand" href="#main" aria-label="Origentis — главная"><svg class="mark"><use href="#logo"/></svg><span><b>Origentis</b><small>Проверка на заимствования</small></span></a>
+<nav aria-label="Разделы"><a class="active" href="#main"><svg><use href="#home"/></svg>Главная</a><a href="#history"><svg><use href="#file"/></svg>Мои проверки</a><a href="#reports"><svg><use href="#chart"/></svg>Отчёты</a><a href="#help"><svg><use href="#help"/></svg>Справка</a></nav>
+</aside>
+<main id="main">
+<div class="topline"><span class="private"><svg><use href="#lock"/></svg>Без аккаунта</span></div>
+<header class="hero">
+<div class="hero-copy"><h1>Проверьте уникальность<br class="wide"> вашего текста</h1>
+<p>Поиск заимствований в открытых источниках и ваших коллекциях. С подтверждёнными фрагментами и понятным отчётом.</p>
+<div class="checks"><span><i><svg><use href="#check"/></svg></i>Проверка всего текста</span><span><i><svg><use href="#check"/></svg></i>Подробный отчёт</span><span><i><svg><use href="#check"/></svg></i>PDF, DOCX, TXT и другие</span></div></div>
+<svg class="hero-art" viewBox="0 0 330 202" aria-hidden="true">
+<defs><linearGradient id="orb" x2="1" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#bdb8ff"/><stop offset="1" stop-color="#6050ee"/></linearGradient><linearGradient id="paper" x2="0.9" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#fff"/><stop offset="1" stop-color="#b4aaf9"/></linearGradient><linearGradient id="shield" x2="0.2" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#b2a7ff"/><stop offset="1" stop-color="#5144dc"/></linearGradient><filter id="shadow" x="-.3" y="-.3" width="1.7" height="1.9" color-interpolation-filters="sRGB"><feDropShadow dx="3" dy="13" stdDeviation="11" flood-color="#7c6ce5" flood-opacity=".28"/></filter></defs>
+<ellipse cx="164" cy="120" rx="148" ry="37" fill="none" stroke="url(#orb)" stroke-width="4" transform="rotate(-16 164 120)"/>
+<g filter="url(#shadow)" transform="rotate(8 177 94)"><rect x="126" y="29" width="100" height="127" rx="16" fill="url(#paper)"/><path d="M146 54h57m-57 18h48m-48 18h37m-37 18h38" stroke="#a99aff" stroke-width="7" stroke-linecap="round"/></g>
+<g filter="url(#shadow)" transform="rotate(-10 129 92)"><rect x="71" y="17" width="119" height="142" rx="17" fill="url(#paper)"/><path d="M91 38h74m-74 19h76m-76 19h61m-61 19h65m-65 19h58m-58 19h53" stroke="#9786fd" stroke-opacity=".67" stroke-width="8" stroke-linecap="round"/></g>
+<path d="M213 89c13 7 28 9 40 14v20c0 24-19 38-41 47-21-9-39-22-39-47v-20c11-4 27-7 40-14z" fill="#c6bdff" stroke="#eeeaff" stroke-width="4" filter="url(#shadow)"/><path d="M213 98c10 6 24 8 32 12v13c0 19-17 33-33 40-16-7-31-20-31-40v-13c11-3 22-6 32-12z" fill="url(#shield)"/><path d="m197 126 11 10 20-20" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="286" cy="92" r="4" fill="#9381f9"/><circle cx="46" cy="137" r="4" fill="#c0b3ff"/>
+</svg>
+</header>
+<form id="check-form" novalidate>
+<div class="upload" id="drop">
+<div class="upload-icon"><svg><use href="#upload"/></svg></div>
+<h2>Загрузите файл или перетащите его сюда</h2>
+<p>PDF с текстом, DOCX, TXT, ODT · до 20 МиБ</p>
+<label class="button primary file-button" for="document"><span aria-hidden="true">＋</span> Выбрать файл</label>
+<input id="document" class="file-input" type="file" accept=".pdf,.docx,.txt,.odt" name="document">
+<p id="selection" class="selection" aria-live="polite"></p>
+</div>
+<div class="control">
+<div class="control-top"><label for="mode">Глубина поиска</label>
+<select id="mode" name="mode"><option value="quick">Быстрая</option><option value="standard" selected>Стандартная</option><option value="deep">Глубокая</option></select>
+<button class="button primary" id="run" type="submit" disabled>Начать проверку</button></div>
+<label class="consent"><input type="checkbox" id="external"> Искать в Википедии и Викитеке: разрешаю отправлять короткие фрагменты</label>
+<details><summary>Свои источники и конфиденциальность</summary><p>Проверка идёт прямо в браузере. Без согласия текст никуда не отправляется. Для сравнения без интернета добавьте свои TXT-источники. Для сканов используйте версию для ПК с OCR.</p>
+<label for="sources">Добавить до пяти известных источников (TXT до 2 МБ каждый, только для этой проверки)</label>
+<input id="sources" type="file" accept=".txt,text/plain" multiple></details>
+</div>
+</form>
+<p id="status" class="status" role="status" hidden></p>
+<section class="tiles" aria-label="Как работает проверка">
+<article><i><svg><use href="#layers"/></svg></i><div><b>Ваши коллекции</b><small>Сравнение с добавленными текстами</small></div></article>
+<article><i><svg><use href="#globe"/></svg></i><div><b>Википедия и Викитека</b><small>Только с разрешения</small></div></article>
+<article><i><svg><use href="#file"/></svg></i><div><b>Доказательства</b><small>Фрагменты и ссылки</small></div></article>
+<article><i><svg><use href="#bolt"/></svg></i><div><b>PDF-отчёт</b><small>Результаты и ограничения</small></div></article>
+</section>
+<section id="reports" class="section"><h2>Отчёты</h2><p id="empty-report" class="empty">Скачивание PDF появится после выполнения проверки.</p><div id="result" hidden></div></section>
+<section id="history" class="section"><h2>Последние проверки</h2><div id="recent" class="empty">В этом сеансе проверок пока нет.</div></section>
+<section id="help" class="section help"><h2>Справка</h2><details><summary>Что означает процент?</summary><p>Доля текста без обнаруженных совпадений среди символов, включённых в расчёт. Отсутствие совпадений в доступных источниках не гарантирует авторство или уникальность во всём интернете.</p></details><details><summary>Почему у отчёта может не быть процента?</summary><p>Если полученных текстов недостаточно для сравнения или проверка не завершилась, процент не показывается. Причина указывается в отчёте.</p></details><details><summary>Где хранятся результаты?</summary><p>История и файлы остаются в этой вкладке и исчезают при её закрытии. Кнопка «Удалить результат» очищает запись из текущей вкладки.</p></details></section>
+</main></div>
+</body></html>

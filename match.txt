@@ -1,0 +1,373 @@
+"""Conservative, offset-preserving matching for an explicitly supplied source corpus."""
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from difflib import SequenceMatcher
+from hashlib import sha256
+import re
+import unicodedata
+from urllib.parse import urlsplit
+
+_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
+_GAP = re.compile(r"\n[\s\u00a0]*\n")
+_SENT = re.compile(r"[^\n.!?;…]+(?:[.!?;…]+|$|(?=\n))")
+_INVISIBLE = frozenset('\u00ad\u200b\u200c\u200d\u2060\ufeff')
+_HOMO = str.maketrans('aceopxyABCEHKMOPTXY', 'асеорхyАВСЕНКМОРТХУ'.replace('y', 'у'))
+_IGNORE_KINDS = frozenset(('bibliography','references','header','footer','frontmatter','toc','titlepage','bibliography_heading'))
+_COMMON = frozenset('a an is he she and were goes the in with to of from this for as that on into when also last by be was are if at or under over had has было быть для при или который вышло когда над как хотя под там где продолжала тогда этот после что того а в не до и из по на у с к за от об о было або калі які як што гэта для над былі былі пад праз гэтай тым каб пры ад яго яны яе'.split())
+_KEYS = ('original','borrowed','quoted','self')
+_URL = re.compile(r'https?://[^\s<>"»]+', re.I)
+_REF = re.compile(r'\[(\d{1,4})\]')
+_CITATION = re.compile(r'^\s*(?:[,.;:]\s*)?\[(\d{1,4})\]')
+_QUOTES = re.compile(r'«([^«»\n]+)»|“([^“”\n]+)”|"([^"\n]+)"|„([^„“”\n]+)[“”]')
+_BIB_ENTRY = re.compile(r'^\s*(?:\[\d{1,4}\]|\d{1,4}\s*[.)])\s*')
+_DOI = re.compile(r'10\.\d{4,9}/[^\s<>"»]+', re.I)
+_HYPHEN_WRAP = re.compile(r'(?<=[^\W\d_])[-\u2010]\n[ \t]*(?=[a-zа-яёў])', re.I)
+_EXACT_LIMIT = 150_000
+_FUZZY_LIMIT = 20_000
+_GRAM = 7
+_ENDPUNCT = frozenset('.!?,;:…')
+_VOWELS = re.compile(r'[аеёиоуыэюяіўaeiouy]')
+_ENDING = re.compile(r'(?:иями|ямі|амі|ями|ыми|ими|ого|аму|ому|ыми|ами|ого|его|его|ая|ае|ія|ая|ые|ыя|ие|іі|ымі|ое|ее|ий|ій|ый|эй|ых|іх|ой|ей|аў|оў|ям|ах|ам|ем|ия|ія|ье|ів|ов|ей|ем|ом|ую|юю|ям|ам|ся|цца|ы|і|е|а|у|ю|я|о|и|ь)$')
+_EN_END = re.compile(r'(?:ingly|edly|ing|ied|ed|es|s)$')
+
+
+def _norm(s):
+    out, offsets = [], []
+    drops = {i for m in _HYPHEN_WRAP.finditer(s) for i in range(*m.span())}
+    i = 0
+    while i < len(s):
+        if i in drops or s[i] in _INVISIBLE:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(s) and unicodedata.combining(s[j]):
+            j += 1
+        n = unicodedata.normalize("NFKC",s[i:j])
+        out.extend(n)
+        offsets.extend([(i,j)] * len(n))
+        i = j
+    n = ''.join(out)
+    words = []
+    for m in _WORD.finditer(n):
+        v = m.group()
+        if re.search(r'[А-Яа-яЁёЎўІі]', v) and re.search(r'[a-zA-Z]', v):
+            v = v.translate(_HOMO)
+        words.append((v.casefold().replace('’',"'"), offsets[m.start()][0], offsets[m.end()-1][1]))
+    return words
+
+
+def _stem(token):
+    if len(token) < 6:
+        return token
+    expr = _ENDING if re.search('[а-яёіў]',token) else _EN_END
+    m = expr.search(token)
+    return token[:m.start()] if m and m.start() >= 4 and len(_VOWELS.findall(token[:m.start()])) >= 1 else token
+
+
+def _urlkey(url):
+    try:
+        p = urlsplit(url.rstrip('.,;)]'))
+        return ((p.hostname or '').lower().removeprefix('www.'), p.path.rstrip('/'), p.query)
+    except ValueError:
+        return ('','','')
+
+
+def _dated(value):
+    # Only use a verifiable ISO date supplied by source adapter; unknown sorts last.
+    v = str(value or '')
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',v):
+        return '9999-12-31'
+    try:
+        return datetime.strptime(v,'%Y-%m-%d').date().isoformat()
+    except ValueError:
+        return '9999-12-31'
+
+
+def _metadata(src):
+    return (str(src.get('title','')), str(src.get('url','')), str(src.get('provider','')))
+
+
+def _bibliography_entry(text):
+    return bool(_BIB_ENTRY.match(text) and (_URL.search(text) or _DOI.search(text)))
+
+
+def _reference_links(text, blocks):
+    refs = defaultdict(list)
+    for start,end,kind,_ in blocks:
+        if kind not in ('references','bibliography','bibliography_candidate'):
+            continue
+        for line in text[start:end].splitlines():
+            match = re.match(r'^\s*(?:\[(\d+)\]|(\d+)\s*[.)])\s*(.*)',line)
+            if match:
+                refs[match[1] or match[2]].append(match[3])
+    return refs
+
+
+def _citation_spans(text, blocks):
+    refs = _reference_links(text, blocks)
+    spans = []
+    for m in _QUOTES.finditer(text):
+        start,end = next(m.span(i) for i in range(1,5) if m[i] is not None)
+        tail = text[m.end():m.end()+260].split('\n',1)[0].lstrip()
+        n = _CITATION.match(tail)
+        support = ' '.join(refs[n[1]]) if n else (tail if re.match(r'^[,.;:]?\s*[\[(]?\s*(?:https?://|doi:)',tail,re.I) else '')
+        if support:
+            urls = {_urlkey(x[0]) for x in _URL.finditer(support)}
+            dois = {x[0].rstrip('.,;)]').casefold() for x in _DOI.finditer(support)}
+            spans.append((start,end,urls,dois))
+    return spans
+
+
+def _quoted(s,e,source,spans):
+    k = _urlkey(source.get('url',''))
+    doi = _DOI.search(str(source.get('doi',''))+' '+str(source.get('url','')))
+    for a,b,urls,dois in spans:
+        if a <= s < e <= b and ((k[0] and k in urls) or (doi and doi[0].rstrip('.,;)]').casefold() in dois)):
+            return True
+    return False
+
+
+def _blocks(doc,text):
+    raw = doc.get('blocks') or [{'start':0,'end':len(text),'page':None,'kind':'text'}]
+    result = []
+    pos = 0
+    for b in sorted(raw,key=lambda v:v.get('start',0)):
+        s = min(len(text),max(pos, int(b.get('start',0))))
+        e = min(len(text),max(s,int(b.get('end',0))))
+        if pos < s:
+            result.append((pos,s,'text',None))
+        if s < e:
+            result.append((s,e,str(b.get('kind') or 'text').lower(),b.get('page')))
+        pos = e
+    if pos < len(text):
+        result.append((pos,len(text),'text',None))
+    return result
+
+
+def _take_percent(counts, denominator):
+    if not denominator:
+        return None
+    bp = {k: counts[k]*10000//denominator for k in _KEYS}
+    left = 10000-sum(bp.values())
+    for k in sorted(_KEYS,key=lambda x:-(counts[x]*10000%denominator))[:left]:
+        bp[k] += 1
+    return {k: bp[k]/100 for k in _KEYS}
+
+
+def _overlap(a,b):
+    return max(0,min(a[1],b[1])-max(a[0],b[0]))
+
+
+def _exact_source(q_parts, src, warn):
+    st = src['text']
+    tokens = _norm(st)
+    if len(tokens) > _EXACT_LIMIT:
+        tokens = tokens[:_EXACT_LIMIT]
+        warn.add('Полный текст одного или нескольких источников превышает лимит сравнения.')
+    vals = [t[0] for t in tokens]
+    lex = Counter(vals)
+    index = defaultdict(list)
+    for j in range(len(vals)-_GRAM+1):
+        key = tuple(vals[j:j+_GRAM])
+        if len(set(key)-_COMMON) >= 3 and len(index[key]) < 40:
+            index[key].append(j)
+    for qt,lexdoc,dt,doc_rare_max in q_parts:
+        qs = [t[0] for t in qt]
+        previous = {}
+        for i in range(len(qs)-_GRAM+1):
+            js = index.get(tuple(qs[i:i+_GRAM]),())
+            for j in js:
+                diag = j-i
+                if previous.get(diag,0) > i:
+                    continue
+                x,y = i,j
+                while x and y and qs[x-1] == vals[y-1]:
+                    x -= 1
+                    y -= 1
+                u,v = i+_GRAM,j+_GRAM
+                while u<len(qs) and v<len(vals) and qs[u]==vals[v]:
+                    u += 1
+                    v += 1
+                previous[diag] = u
+                a,b,c,d = qt[x][1],qt[u-1][2],tokens[y][1],tokens[v-1][2]
+                z = dt[b:b+1]
+                if z and z in _ENDPUNCT and st[d:d+1] == z:
+                    b += 1
+                    d += 1
+                if b-a < 40 or len({w for w in qs[x:u] if w not in _COMMON and len(w)>=4 and lex[w] <= 12 and lexdoc[w] <= doc_rare_max}) < 3:
+                    continue
+                # A word-for-word fingerprint is evidence only for the full text we possess.
+                yield a,b,c,d,src
+
+
+def _sentence_index(src, mode):
+    st = src['text']
+    if mode=='quick':
+        return {},[]
+    ix = defaultdict(list)
+    seqs = []
+    for m in _SENT.finditer(st):
+        ws = [t[0] for t in _norm(m[0])]
+        if 9 <= len(ws) <= 150:
+            norms = [_stem(w) for w in ws]
+            p = len(seqs)
+            seqs.append((m.start(),m.end(),ws,norms))
+            for w in set(norms)-_COMMON:
+                if len(w)>=4 and len(ix[w]) <= 70:
+                    ix[w].append(p)
+            if len(seqs)>=_FUZZY_LIMIT:
+                break
+    return ix,seqs
+
+
+def _suspect(text, blocks, sources, mode, found, maxitems):
+    if mode=='quick':
+        return []
+    out = []
+    spans = [(x['start'],x['end']) for x in found]
+    ends = [b for _,b in spans]
+    budget = 60_000 if mode=='deep' else 16_000
+    for src in sources:
+        ix,seqs = _sentence_index(src,mode)
+        for start,end,kind,page in blocks:
+            if kind in _IGNORE_KINDS or not ix:
+                continue
+            for match in _SENT.finditer(text,start,end):
+                a,b = match.span()
+                q = bisect_right(ends,a)
+                if sum(_overlap((a,b), sp) for sp in spans[q:bisect_right(ends,b)+1]) >= (b-a)*0.82:
+                    continue
+                ws = [t[0] for t in _norm(match[0])]
+                if not 9<=len(ws)<=150:
+                    continue
+                norms = [_stem(w) for w in ws]
+                useful = {w for w in norms if len(w)>=4 and w not in _COMMON}
+                cand = Counter(j for w in useful for j in ix.get(w,()) if len(ix[w])<=65)
+                for j,k in cand.most_common(24 if mode=='deep' else 8):
+                    if budget <= 0:
+                        return out
+                    budget -= 1
+                    if k < (4 if mode=='deep' else 5):
+                        break
+                    sa,sb,swords,snorms=seqs[j]
+                    other={w for w in snorms if len(w)>=4 and w not in _COMMON}
+                    setscore=len(useful&other)/max(1,len(useful|other))
+                    if setscore < (0.50 if mode=='deep' else 0.62):
+                        continue
+                    seq=SequenceMatcher(None,norms,snorms,autojunk=False).ratio()
+                    if seq < (0.48 if mode=='deep' else 0.60) and setscore < .78:
+                        continue
+                    title,url,provider=_metadata(src)
+                    out.append({'start':a,'end':b,'page':page,'text':text[a:b], 'source_start':sa,'source_end':sb,'source_text':src['text'][sa:sb],'source_title':title,'source_url':url,'provider':provider,'kind':'lexical_candidate','similarity':round((setscore+seq)/2,4),'confidence':'candidate'})
+                    if len(out)>=maxitems: return out
+                    break
+    return out
+
+
+def _subtract(ranges, used):
+    i,j = ranges
+    for a,b in used:
+        if b<=i:
+            continue
+        if a>=j:
+            break
+        if i<a:
+            yield i,a
+        i=max(i,b)
+        if i>=j:
+            break
+    if i<j:
+        yield i,j
+
+
+def _union(a,b,used):
+    new=[]
+    for s,e in used:
+        if e<a:
+            new.append((s,e))
+        elif s>b:
+            new.append((a,b)); a,b=s,e
+        else:
+            a,b=min(a,s),max(b,e)
+    return new+[(a,b)]
+
+
+def analyze(doc, sources, *, mode='standard'):
+    text=doc['text']
+    warnings=set()
+    if any(c in _INVISIBLE for c in text):
+        warnings.add('Невидимые или мягкие разделители найдены; исходные позиции сохранены.')
+    if any(re.search('[a-zA-Z]',x) and re.search('[А-Яа-яЁёЎўІі]',x) for x in _WORD.findall(text)):
+        warnings.add('Обнаружены слова со смешением кириллицы и латиницы.')
+    units=[0]
+    for c in text:
+        units.append(units[-1]+(not c.isspace()))
+    count=lambda a,b: units[b]-units[a]
+    blocks=_blocks(doc,text)
+    active=[(a,b,k,p) for a,b,k,p in blocks if k not in _IGNORE_KINDS and not (k=='bibliography_candidate' and _bibliography_entry(text[a:b]))]
+    eligible=sum(count(a,b) for a,b,_,_ in active)
+    page_starts=[a for a,_,_,_ in blocks]
+    if eligible < units[-1]:
+        warnings.add('Явно размеченные служебные части исключены из знаменателя.')
+    citations=_citation_spans(text,blocks)
+    doc_tokens=[]
+    for a,b,kind,_ in active:
+        prev=a
+        for sep in _GAP.finditer(text,a,b):
+            doc_tokens.append([(w,p+prev,q+prev) for w,p,q in _norm(text[prev:sep.start()])])
+            prev=sep.end()
+        doc_tokens.append([(w,p+prev,q+prev) for w,p,q in _norm(text[prev:b])])
+    wordcounts=Counter(w for t in doc_tokens for w,_,_ in t)
+    doc_rare_max=max(12,wordcounts.total()//900)
+    parts=[(t,wordcounts,text,doc_rare_max) for t in doc_tokens if len(t)>=_GRAM]
+    valid=[]
+    for s in sorted((s for s in sources if isinstance(s.get('text'),str) and len(_WORD.findall(s['text'][:2500])) >= _GRAM),key=lambda x:(_dated(x.get('published')),*_metadata(x))):
+        # Keep equal-text mirrors as alternative provenance and for citation recognition.
+        valid.append(s)
+    groups=defaultdict(list)
+    for source in valid:
+        fp=sha256(source['text'].strip().encode()).digest()
+        groups[fp].append(source)
+    raw=[]
+    for mirrors in groups.values():
+        for a,b,c,d,src in _exact_source(parts,mirrors[0],warnings):
+            # The representative's offsets belong to its own downloaded full text.
+            # Citations are verified against actual mirrors only with byte-equivalent text.
+            src=next((m for m in mirrors if m['text']==src['text'] and _quoted(a,b,m,citations)),src)
+            raw.append((a,b,c,d,src,'quoted' if _quoted(a,b,src,citations) else 'borrowed'))
+    raw.sort(key=lambda t:(t[5]!='quoted',-count(t[0],t[1]),_dated(t[4].get('published')),t[0],_metadata(t[4])))
+    used=[]
+    matches=[]
+    n={'original':eligible,'borrowed':0,'quoted':0,'self':0}
+    seen=datetime.now(timezone.utc).isoformat()
+    for a,b,c,d,src,kind in raw:
+        left=list(_subtract((a,b),used))
+        if not left:
+            continue
+        # Recover positions of remaining uncovered canonical token spans on both sides.
+        da,sa=_norm(text[a:b]),_norm(src['text'][c:d])
+        if [x[0] for x in da] != [x[0] for x in sa]:
+            continue
+        for i,j in left:
+            selected=[k for k,(_,s,e) in enumerate(da) if i<=a+s and a+e<=j]
+            if not selected:
+                continue
+            lo,hi=selected[0],selected[-1]
+            i,j=(a if lo==0 and i==a else a+da[lo][1],b if hi==len(da)-1 and j==b else a+da[hi][2])
+            c1,d1=(c if lo==0 and i==a else c+sa[lo][1], d if hi==len(sa)-1 and j==b else c+sa[hi][2])
+            total=count(i,j)
+            title,url,provider=_metadata(src)
+            page=blocks[bisect_right(page_starts,i)-1][3]
+            n[kind]+=total
+            n['original']-=total
+            used=_union(i,j,used)
+            matches.append({'start':i,'end':j,'page':page,'text':text[i:j],'source_start':c1,'source_end':d1,'source_text':src['text'][c1:d1],'source_title':title,'source_url':url,'provider':provider,'published':None if _dated(src.get('published'))=='9999-12-31' else src['published'],'detected_at':seen,'kind':kind,'match_type':'exact_normalized','similarity':1.0,'confidence':'confirmed_full_text','source_access':'full_text','evidence_document_start':a,'evidence_document_end':b,'evidence_source_start':c,'evidence_source_end':d,'characters':total,'document_share':round(100*total/eligible,4) if eligible else None})
+    matches.sort(key=lambda m:(m['start'],m['end']))
+    suspects=_suspect(text, active, [mirrors[0] for mirrors in groups.values()], mode, matches, 225 if mode=='deep' else 100)
+    if not groups:
+        warnings.add('Нет пригодных полнотекстовых источников: итоговый процент не вычислен.')
+    warnings.add('Самоцитирование не определялось: авторство источников не подтверждено.')
+    return {'counts':n,'percent':_take_percent(n,eligible) if groups else None,'eligible':eligible,
+            'matches':matches,'suspicions':suspects,'warnings':sorted(warnings),
+            'excluded_characters':units[-1]-eligible,'source_count':len(groups)}

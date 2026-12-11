@@ -1,0 +1,575 @@
+"""Bounded text extraction. All positions are Unicode code-point offsets in text."""
+from __future__ import annotations
+
+import io
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+
+MAX_INPUT = 24 * 1024 * 1024
+MAX_TEXT = 2_000_000
+MAX_PDF_PAGES = 400
+MAX_ARCHIVE_SIZE = 80 * 1024 * 1024
+MAX_XML = 12 * 1024 * 1024
+MAX_OUTPUT = 24 * 1024 * 1024
+OCR_TIMEOUT = 75
+OCR_MAX_PAGES = 60
+
+W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+W_STRICT_NS = 'http://purl.oclc.org/ooxml/wordprocessingml/main'
+O_NS = 'urn:oasis:names:tc:opendocument:xmlns:office:1.0'
+T_NS = 'urn:oasis:names:tc:opendocument:xmlns:text:1.0'
+P_NS = 'urn:oasis:names:tc:opendocument:xmlns:table:1.0'
+BIB = re.compile(r'^\s*(?:список\s+(?:(?:использованных\s+)?(?:источников|литературы)|библиографических\s+ссылок)|літаратура|спіс\s+(?:(?:выкарыстаных\s+)?крыніц|літаратуры)|библиография|bibliography|references|works cited)\s*[:.]?\s*$', re.I)
+PARA = re.compile(r'(?:\r?\n)[ \t]*(?:\r?\n)(?:(?:[ \t]*\r?\n))*')
+
+
+class ExtractionError(ValueError):
+    """Unsupported, invalid, encrypted, or unprocessable input."""
+
+
+class _Document:
+    def __init__(self):
+        self.parts = []
+        self.blocks = []
+        self.length = 0
+        self.pages = None
+        self.warnings = []
+        self.bibliography = False
+
+    def warn(self, message):
+        if message not in self.warnings:
+            self.warnings.append(message)
+
+    def append(self, text):
+        if self.length + len(text) > MAX_TEXT:
+            raise ExtractionError('Извлечённый текст превышает допустимый объём; результат не сформирован.')
+        self.parts.append(text)
+        self.length += len(text)
+
+    def text_block(self, text, page=None, kind='paragraph'):
+        if not text.strip():
+            return
+        if self.parts:
+            self.append('\n')
+        base = self.length
+        self.append(text)
+        self.add_block(text, base, page, kind)
+
+    def add_block(self, text, base, page, kind):
+        if not text.strip():
+            return
+        if kind in {'paragraph', 'heading', 'list', 'table'}:
+            if BIB.fullmatch(text):
+                kind = 'bibliography_heading'
+                self.bibliography = True
+            elif self.bibliography and kind == 'heading':
+                self.bibliography = False
+            elif self.bibliography:
+                kind = 'bibliography_candidate'
+        self.blocks.append({'start':base,'end':base + len(text),'page':page,'kind':kind})
+
+    def add_plain(self, text, page=None, kind='paragraph'):
+        if self.parts:
+            self.append('\f' if page is not None else '\n')
+        base = self.length
+        self.append(text)
+        offset = 0
+        for match in PARA.finditer(text):
+            self.add_block(text[offset: match.start()],base + offset,page,kind)
+            offset = match.end()
+        self.add_block(text[offset:],base + offset,page,kind)
+
+    def result(self):
+        text = ''.join(self.parts)
+        if not self.blocks or not any(c.isalpha() or c.isdigit() for c in text):
+            extra = '; '.join(self.warnings)
+            raise ExtractionError('Не найден читаемый текст.' + (' ' + extra if extra else ''))
+        return {'text':text, 'blocks':self.blocks,'pages':self.pages,'warnings':self.warnings}
+
+
+def _tag(ns, tag):
+    return f'{{{ns}}}{tag}'
+
+
+def _xml(z, name):
+    try:
+        zi = z.getinfo(name)
+        if zi.file_size > MAX_XML:
+            raise ExtractionError('Слишком крупная часть XML.')
+        raw = z.read(zi)
+    except (KeyError, OSError, zipfile.BadZipFile, RuntimeError) as err:
+        raise ExtractionError('Не удалось прочитать требуемую часть документа.') from err
+    try:
+        if raw.startswith((b'\xff\xfe',b'\xfe\xff')) or b'\x00' in raw[:4]:
+            # UTF-16 is rare but legal for Office XML; reject unsupported/broken forms.
+            if not raw.startswith((b'\xff\xfe',b'\xfe\xff')):
+                raise ValueError('unsupported XML encoding')
+            raw = raw.decode('utf-16').encode('utf-8')
+            raw = re.sub(rb'\A<\?xml[^?]*\?>',b'',raw, count=1)
+        if re.search(rb'<!\s*(?:DOCTYPE|ENTITY)',raw,re.I):
+            raise ExtractionError('Внешние объявления XML запрещены.')
+        root = ET.fromstring(raw)
+    except (ET.ParseError, UnicodeError) as err:
+        raise ExtractionError('Документ содержит нечитаемый XML.') from err
+    except ValueError as err:
+        if isinstance(err, ExtractionError):
+            raise
+        raise ExtractionError('Неподдерживаемая кодировка XML.') from err
+    stack = [(root,0)]
+    count = 0
+    while stack:
+        node, depth = stack.pop()
+        count += 1
+        if depth > 80 or count > 220_000:
+            raise ExtractionError('XML документа слишком вложенный или слишком крупный.')
+        if name.startswith('word/'):
+            strict = '{' + W_STRICT_NS + '}'
+            if node.tag.startswith(strict):
+                node.tag = '{' + W_NS + '}' + node.tag[len(strict):]
+            for key, value in tuple(node.attrib.items()):
+                if key.startswith(strict):
+                    del node.attrib[key]
+                    node.attrib['{' + W_NS + '}' + key[len(strict):]] = value
+        stack.extend((child,depth+1) for child in node)
+    return root
+
+
+def _archive(data):
+    if data[:4] != b'PK\x03\x04':
+        raise ExtractionError('Расширение не соответствует типу архивного документа.')
+    z = None
+    try:
+        z = zipfile.ZipFile(io.BytesIO(data))
+        infos = z.infolist()
+        names = set()
+        total = 0
+        if len(infos) > 1800:
+            raise ExtractionError('Слишком много частей архивного документа.')
+        for item in infos:
+            name = item.filename
+            p = PurePosixPath(name)
+            if (name in names or p.is_absolute() or '..' in p.parts or '\\' in name or
+                    stat.S_ISLNK(item.external_attr >> 16) or item.flag_bits & 1):
+                raise ExtractionError('Небезопасная или зашифрованная структура архивного документа.')
+            names.add(name)
+            total += item.file_size
+            if (total > MAX_ARCHIVE_SIZE or
+                    (item.file_size > 1_000_000 and item.file_size > 250 * max(1,item.compress_size))):
+                raise ExtractionError('Архивный документ превышает лимит распаковки.')
+        return z, names
+    except (zipfile.BadZipFile, OSError) as err:
+        if z:
+            z.close()
+        raise ExtractionError('Повреждённый архив документа.') from err
+    except ExtractionError:
+        if z:
+            z.close()
+        raise
+
+
+def _w(name):
+    return _tag(W_NS,name)
+
+
+def _word_walk(node, doc, kind):
+    if node.tag in {_w('del'),_w('moveFrom')}:
+        return
+    if node.tag == _w('p'):
+        props = node.find(_w('pPr'))
+        k = kind
+        if kind == 'paragraph' and props is not None:
+            style = props.find(_w('pStyle'))
+            if style is not None and style.get(_w('val'),'').lower().startswith(('heading','заголовок')):
+                k = 'heading'
+            if props.find(_w('numPr')) is not None:
+                k = 'list'
+        runs = []
+        def inside(el):
+            if el.tag in {_w('del'),_w('moveFrom'),_w('pPr'),_w('drawing'),_w('object'),_w('pict'),_w('rPr')}:
+                return
+            if el.tag == _w('r'):
+                rp = el.find(_w('rPr'))
+                toggle = rp.find(_w('vanish')) if rp is not None else None
+                hidden = toggle is not None and toggle.get(_w('val'),'1').lower() not in {'0','false','off'}
+                parts = []
+                for child in el:
+                    if child.tag == _w('t'):
+                        parts.append(child.text or '')
+                    elif child.tag == _w('tab'):
+                        parts.append('\t')
+                    elif child.tag in {_w('br'),_w('cr')}:
+                        parts.append('\n')
+                    elif child.tag == _w('noBreakHyphen'):
+                        parts.append('\u2011')
+                    elif child.tag == _w('softHyphen'):
+                        parts.append('\xad')
+                if parts:
+                    runs.append((hidden,''.join(parts)))
+            else:
+                for child in el:
+                    inside(child)
+        inside(node)
+        text = ''.join(part for _,part in runs)
+        if text.strip():
+            if doc.parts:
+                doc.append('\n')
+            base = doc.length
+            doc.append(text)
+            if any(hidden for hidden,_ in runs):
+                doc.warn('В DOCX найден текст, помеченный скрытым; его позиции выделены отдельно.')
+                bucket = ''
+                was_hidden = runs[0][0]
+                offset = 0
+                for hidden, part in runs:
+                    if hidden != was_hidden:
+                        doc.add_block(bucket,base+offset,None,'hidden' if was_hidden else k)
+                        offset += len(bucket)
+                        bucket = ''
+                    bucket += part
+                    was_hidden = hidden
+                doc.add_block(bucket,base+offset,None,'hidden' if was_hidden else k)
+            else:
+                doc.add_block(text,base,None,k)
+        # Text boxes may appear inside a paragraph, but belong to separate paragraphs.
+        for box in node.iter(_w('txbxContent')):
+            if box is not node:
+                for paragraph in box:
+                    if paragraph.tag == _w('p') and not list(paragraph.iter(_w('txbxContent'))):
+                        _word_walk(paragraph,doc,'textbox')
+        return
+    if node.tag in {_w('footnote'),_w('endnote')} and node.get(_w('type'),'normal') in {'separator','continuationSeparator','continuationNotice'}:
+        return
+    if node.tag in {_w('tbl'),_w('tc')} and kind == 'paragraph':
+        kind = 'table'
+    for child in node:
+        _word_walk(child,doc,kind)
+
+
+def _docx(data, d):
+    z,names = _archive(data)
+    with z:
+        if not {'[Content_Types].xml','word/document.xml'} <= names:
+            raise ExtractionError('Архив не является документом DOCX.')
+        main = _xml(z,'word/document.xml')
+        body = main.find(_w('body'))
+        if body is None:
+            raise ExtractionError('В DOCX нет читаемой основной части.')
+        _word_walk(body,d,'paragraph')
+        for n in sorted(names):
+            kind = ('header' if re.fullmatch(r'word/header\d+\.xml',n) else
+                    'footer' if re.fullmatch(r'word/footer\d+\.xml',n) else
+                    {'word/footnotes.xml':'footnote','word/endnotes.xml':'endnote'}.get(n))
+            if kind:
+                _word_walk(_xml(z,n),d,kind)
+        if any(n.startswith('word/media/') for n in names):
+            d.warn('Текст внутри встроенных изображений DOCX не распознан.')
+    d.warn('Нет точного постраничного рендеринга DOCX; номера и число страниц не определены.')
+
+
+def _odt(data,d):
+    z,names = _archive(data)
+    with z:
+        if ('mimetype' not in names or 'content.xml' not in names or
+            z.getinfo('mimetype').file_size > 120 or z.read('mimetype').strip() != b'application/vnd.oasis.opendocument.text'):
+            raise ExtractionError('Архив не является документом ODT.')
+        root = _xml(z,'content.xml')
+        notes_tag = _tag(T_NS,'note')
+        note_body = _tag(T_NS,'note-body')
+        def inline(node):
+            parts = [node.text or '']
+            for child in node:
+                if child.tag == _tag(T_NS,'s'):
+                    try:
+                        n = min(4096, max(1,int(child.get(_tag(T_NS,'c'),'1'))))
+                    except ValueError:
+                        n = 1
+                    parts.append(' '*n)
+                elif child.tag == _tag(T_NS,'tab'):
+                    parts.append('\t')
+                elif child.tag == _tag(T_NS,'line-break'):
+                    parts.append('\n')
+                elif child.tag == notes_tag:
+                    citation = child.find(_tag(T_NS,'note-citation'))
+                    if citation is not None:
+                        parts.append(''.join(citation.itertext()))
+                elif child.tag not in {_tag(O_NS,'annotation'),note_body}:
+                    parts.append(inline(child))
+                parts.append(child.tail or '')
+            return ''.join(parts)
+        def walk(node,kind='paragraph'):
+            if node.tag in {_tag(O_NS,'annotation'),_tag(T_NS,'tracked-changes')}:
+                return
+            if node.tag in {_tag(P_NS,'table'),_tag(P_NS,'table-cell')} and kind == 'paragraph':
+                kind = 'table'
+            if node.tag == _tag(T_NS,'list') and kind == 'paragraph':
+                kind = 'list'
+            if node.tag in {_tag(T_NS,'h'),_tag(T_NS,'p')}:
+                d.text_block(inline(node),kind='heading' if node.tag==_tag(T_NS,'h') and kind=='paragraph' else kind)
+                for note in node.iter(notes_tag):
+                    body = note.find(note_body)
+                    if body is not None:
+                        walk(body,'endnote' if note.get(_tag(T_NS,'note-class'))=='endnote' else 'footnote')
+                return
+            for child in node:
+                walk(child,kind)
+        main = root.find('./'+_tag(O_NS,'body')+'/'+_tag(O_NS,'text'))
+        if main is None:
+            raise ExtractionError('В ODT нет читаемой основной части.')
+        walk(main)
+        if 'styles.xml' in names:
+            for n in _xml(z,'styles.xml').iter():
+                if n.tag in {_tag('urn:oasis:names:tc:opendocument:xmlns:style:1.0', 'header'),
+                             _tag('urn:oasis:names:tc:opendocument:xmlns:style:1.0', 'footer')}:
+                    walk(n,n.tag.rsplit('}',1)[-1])
+        if any(n.startswith('Pictures/') for n in names):
+            d.warn('Текст внутри встроенных изображений ODT не распознан.')
+    d.warn('Нет точного постраничного рендеринга ODT; номера и число страниц не определены.')
+
+
+def _command(executable,args, directory, seconds, *, stdin=None, threads=1):
+    path = shutil.which(executable)
+    if not path:
+        raise ExtractionError(f'На сервере не установлен {executable}.')
+    limit = shutil.which('prlimit')
+    if not limit:
+        raise ExtractionError('Не найден обязательный ограничитель ресурсов prlimit.')
+    cmd = [limit,'--as=1610612736','--fsize='+str(MAX_OUTPUT),'--nofile=64',
+           '--cpu='+str(max(2,seconds+1)),'--',path,*args]
+    env = {'LC_ALL':'C.UTF-8','OMP_THREAD_LIMIT':str(threads),'HOME':str(directory),
+           'TMPDIR':str(directory),'PATH':os.defpath}
+    if executable == 'tesseract' and os.getenv('TEXTCHECK_TESSDATA_DIR'):
+        tessdata = Path(os.environ['TEXTCHECK_TESSDATA_DIR']).expanduser().resolve()
+        if not tessdata.is_dir():
+            raise ExtractionError('Настроенный каталог моделей Tesseract отсутствует.')
+        env['TESSDATA_PREFIX'] = str(tessdata)
+    with tempfile.TemporaryFile(dir=directory) as out, tempfile.TemporaryFile(dir=directory) as error:
+        try:
+            p = subprocess.run(cmd, input=stdin, stdout=out, stderr=error, cwd=directory,
+                               timeout=seconds, env=env, check=False)
+        except subprocess.TimeoutExpired as err:
+            raise ExtractionError(f'Превышено время обработки {executable}.') from err
+        except OSError as err:
+            raise ExtractionError(f'Не удалось запустить {executable}.') from err
+        if p.returncode != 0:
+            raise ExtractionError(f'{executable} не смог прочитать документ или превышен лимит ресурсов.')
+        out.seek(0)
+        return out.read(MAX_OUTPUT)
+
+
+def _ocr_config(directory,d):
+    lang_output = _command('tesseract',['--list-langs'],directory,6).decode('utf-8','replace')
+    parsed = {x.strip() for x in lang_output.splitlines()[1:] if x.strip()}
+    osd = [x for x in ('rus','bel','eng') if x in parsed]
+    if not osd:
+        raise ExtractionError('OCR: не установлен ни один из языков rus, bel, eng.')
+    missing = [l for l in ('rus','bel','eng') if l not in parsed]
+    if missing:
+        d.warn('OCR: отсутствуют языковые модели '+', '.join(missing)+'.')
+    return '+'.join(osd)
+
+
+def _ocr(image,directory,language,seconds=12):
+    return _command('tesseract',[str(image),'stdout','-l',language,'--psm','3'],directory,seconds).decode('utf-8','replace').rstrip('\r\n\f')
+
+
+def _image_pages(source, work, pages):
+    images = _command('pdfimages',['-list','-l',str(pages),str(source)],work,12).decode('ascii','replace')
+    if not any(line.strip() and line.split()[0].isdigit() for line in images.splitlines()):
+        return set()
+    pdfinfo = _command('pdfinfo',['-f','1','-l',str(pages),str(source)],work,10).decode('ascii','replace')
+    sizes = {int(n):(float(x),float(y)) for n,x,y in
+             re.findall(r'^Page\s+(\d+)\s+size:\s+(\d+(?:\.\d+)?)\s+x\s+(\d+(?:\.\d+)?)\s+pts',pdfinfo,re.M)}
+    # Page size can be rendered in non-numbered form for single-page PDFs.
+    if pages == 1 and not sizes:
+        page = re.search(r'^Page size:\s+(\d+(?:\.\d+)?)\s+x\s+(\d+(?:\.\d+)?)\s+pts',pdfinfo,re.M)
+        if page:
+            sizes[1] = tuple(float(x) for x in page.groups())
+    coverage = {}
+    for line in images.splitlines():
+        cols = line.split()
+        if len(cols) < 14 or not cols[0].isdigit() or cols[2] != 'image':
+            continue
+        try:
+            no = int(cols[0])
+            w,h = int(cols[3]),int(cols[4])
+            xdpi,ydpi = int(cols[-4]),int(cols[-3])
+            if w < 220 or h < 220 or xdpi <= 0 or ydpi <= 0 or no not in sizes:
+                continue
+            pagew,pageh = sizes[no]
+            ratio = w*h*72*72/(xdpi*ydpi*pagew*pageh)
+            coverage[no] = coverage.get(no,0) + min(1,ratio)
+        except (ValueError,ZeroDivisionError):
+            continue
+    return {n for n,ratio in coverage.items() if ratio >= .40}
+
+
+def _combine_ocr_with_layer(ocr_text, original):
+    key = lambda s: ''.join(c for c in s.casefold() if c.isalnum())
+    merged = key(ocr_text)
+    remainder = [line for line in original.splitlines() if key(line) and key(line) not in merged]
+    return ocr_text + ('\n\n' + '\n'.join(remainder) if remainder else '')
+
+
+def _pdf(data,d):
+    if not data.startswith(b'%PDF-'):
+        raise ExtractionError('Расширение файла не соответствует PDF.')
+    with tempfile.TemporaryDirectory(prefix='tc-pdf-') as name:
+        work = Path(name)
+        source = work/'source.pdf'
+        source.write_bytes(data)
+        info = _command('pdfinfo',[str(source)],work,10).decode('utf-8','replace')
+        pages = re.search(r'^Pages:\s+(\d+)',info,re.M)
+        if pages is None:
+            raise ExtractionError('Не удалось определить точное число страниц PDF.')
+        d.pages = int(pages.group(1))
+        if not 1 <= d.pages <= MAX_PDF_PAGES:
+            raise ExtractionError(f'Поддерживаются PDF от 1 до {MAX_PDF_PAGES} страниц.')
+        raw = _command('pdftotext',['-layout','-enc','UTF-8',str(source),'-'],work,28).decode('utf-8','replace')
+        page_texts = raw.split('\f')
+        if page_texts and not page_texts[-1].strip():
+            page_texts.pop()
+        if len(page_texts) != d.pages:
+            raise ExtractionError('Не удалось надёжно сопоставить извлечённый текст и страницы PDF.')
+        try:
+            image_pages = _image_pages(source,work,d.pages)
+        except ExtractionError:
+            image_pages = set()
+            d.warn('Не удалось оценить изображения на смешанных страницах PDF; OCR запускался только по почти пустому текстовому слою.')
+        lang = None
+        config_attempted = False
+        missing_pages = []
+        tried = 0
+        start = time.monotonic()
+        for i, original in enumerate(page_texts,1):
+            t = original.rstrip('\r\n')
+            k = 'paragraph'
+            layer_chars = sum(c.isalpha() for c in t)
+            if layer_chars < 22 or i in image_pages:
+                ocr_ok = False
+                if not config_attempted:
+                    config_attempted = True
+                    try:
+                        lang = _ocr_config(work,d)
+                    except ExtractionError as err:
+                        d.warn(str(err))
+                left = OCR_TIMEOUT - (time.monotonic() - start)
+                if lang and tried < OCR_MAX_PAGES and left >= 3:
+                    tried += 1
+                    pic = work/'page.png'
+                    try:
+                        _command('pdftoppm',['-f',str(i),'-l',str(i),'-scale-to','2100',
+                                             '-singlefile','-png',str(source),str(work/'page')],work,min(14,max(2,int(left/2))))
+                        ocr_text = _ocr(pic,work,lang,min(14,max(2,int(left/2))))
+                        ocr_ok = True
+                        if sum(c.isalpha() for c in ocr_text) > max(layer_chars + 5,layer_chars * 1.4):
+                            t,k = _combine_ocr_with_layer(ocr_text,t),'ocr'
+                    except ExtractionError as err:
+                        d.warn(str(err))
+                    finally:
+                        pic.unlink(missing_ok=True)
+                if not t.strip() or (k != 'ocr' and (layer_chars < 22 or (i in image_pages and not ocr_ok))):
+                    missing_pages.append(i)
+            d.add_plain(t,i,k)
+        if missing_pages:
+            visible = ', '.join(map(str,missing_pages[:30]))
+            d.warn('Страницы PDF без достаточного текста или неуверенное OCR: '+visible+(' …' if len(missing_pages)>30 else '')+'.')
+        if tried:
+            d.warn('OCR применялся к страницам с крупными изображениями или почти пустым текстовым слоем; возможны ошибки и пропуски распознавания.')
+        if re.search(r'\ufffd',raw):
+            d.warn('В текстовом слое PDF обнаружены символы, которые не удалось восстановить.')
+
+
+def _image_ok(suffix,data):
+    if suffix=='.png':
+        return data.startswith(b'\x89PNG\r\n\x1a\n')
+    if suffix in ('.jpg','.jpeg'):
+        return data.startswith(b'\xff\xd8\xff')
+    if suffix in ('.tif','.tiff'):
+        return data[:4] in (b'II*\x00',b'MM\x00*')
+    if suffix=='.bmp':
+        return data.startswith(b'BM')
+    if suffix=='.webp':
+        return data.startswith(b'RIFF') and data[8:12]==b'WEBP'
+    return False
+
+
+def _image(data,suffix,d):
+    if not _image_ok(suffix,data):
+        raise ExtractionError('Расширение файла не соответствует типу изображения.')
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as im:
+            pages = getattr(im,'n_frames',1)
+            if pages != 1:
+                raise ExtractionError('Многостраничное изображение не поддерживается; используйте PDF.')
+            if im.width * im.height > 26_000_000:
+                raise ExtractionError('Изображение слишком велико для OCR.')
+    except ImportError as err:
+        raise ExtractionError('Для безопасной проверки размеров изображений необходим Pillow.') from err
+    except (OSError,ValueError,Image.DecompressionBombError) as err:
+        if isinstance(err,ExtractionError):
+            raise
+        raise ExtractionError('Повреждённое или слишком большое изображение.') from err
+    with tempfile.TemporaryDirectory(prefix='tc-img-') as name:
+        work = Path(name)
+        source = work/('source'+suffix)
+        source.write_bytes(data)
+        d.pages = 1
+        d.add_plain(_ocr(source,work,_ocr_config(work,d)),1,'ocr')
+
+
+def _txt(data):
+    try:
+        if data.startswith((b'\xff\xfe',b'\xfe\xff')):
+            s = data.decode('utf-16')
+        else:
+            s = data.decode('utf-8-sig')
+    except UnicodeError:
+        try:
+            s = data.decode('cp1251')
+        except UnicodeError as err:
+            raise ExtractionError('Невозможно определить кодировку TXT; сохраните файл в UTF-8.') from err
+    if any(ord(c)<32 and c not in '\t\r\n\f' for c in s):
+        raise ExtractionError('TXT содержит двоичные данные.')
+    return s
+
+
+def extract(name: str, data: bytes) -> dict:
+    """Extract DOCX/ODT/PDF/TXT/RTF and common scanned picture formats.
+    Does not upload text or retain any temporary data. Does not read DOC binaries.
+    """
+    if not isinstance(data,bytes) or not data or len(data)>MAX_INPUT:
+        raise ExtractionError('Пустой файл или превышен лимит 24 МиБ.')
+    suffix = Path(name).suffix.lower()
+    d = _Document()
+    if suffix == '.docx':
+        _docx(data,d)
+    elif suffix == '.odt':
+        _odt(data,d)
+    elif suffix == '.pdf':
+        _pdf(data,d)
+    elif suffix == '.txt':
+        d.add_plain(_txt(data))
+    elif suffix == '.rtf':
+        if not re.match(rb'\A\s*\{\\rtf\d',data[:24]):
+            raise ExtractionError('Расширение файла не соответствует RTF.')
+        with tempfile.TemporaryDirectory(prefix='tc-rtf-') as name:
+            raw = _command('pandoc',['--sandbox','--from=rtf','--to=plain','--wrap=none'],Path(name),20,stdin=data)
+        d.add_plain(raw.decode('utf-8','replace'))
+        d.warn('Расположение и число страниц RTF не определены.')
+    elif suffix in {'.png','.jpg','.jpeg','.tif','.tiff','.bmp','.webp'}:
+        _image(data,suffix,d)
+    elif suffix=='.doc':
+        raise ExtractionError('Надёжный изолированный конвертер DOC не настроен. Сохраните документ как DOCX или PDF.')
+    else:
+        raise ExtractionError('Неподдерживаемый тип файла: используйте DOCX, ODT, PDF, TXT, RTF или изображение.')
+    return d.result()
