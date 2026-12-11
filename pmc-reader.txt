@@ -7,12 +7,12 @@ def read_pmc(raw):
         raise ValueError("Unsupported PMC XML")
     root=ET.fromstring(raw)
     out=[]
-    for article in root.findall(".//article"):
+    for article in ([root] if root.tag=="article" else root.findall("./article")):
         meta=article.find("./front/article-meta")
         body=article.find("./body")
         if meta is None or body is None:
             continue
-        pid=next((x.text for x in meta.findall("./article-id") if x.get("pub-id-type") in {"pmc","pmcid"}),"") or ""
+        pid=next((x.text for x in meta.findall("./article-id") if x.get("pub-id-type") in {"pmc","pmcid","pmc-uid"}),"") or ""
         pid=pid.removeprefix("PMC")
         # EFetch retrieval is not evidence that an author's manuscript is openly licensed.
         # Require a recognized Creative Commons or public domain license in the record.

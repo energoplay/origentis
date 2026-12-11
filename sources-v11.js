@@ -1,6 +1,6 @@
 'use strict';
 (() => {
- const labels={wiki:'Википедия',library:'Викитека',pmc:'PubMed Central',rfc:'RFC Editor'};
+ const labels={wiki:'Википедия',library:'Викитека',pmc:'PubMed Central',europe:'Europe PMC',rfc:'RFC Editor'};
  const domains={wiki:'wikipedia.org',library:'wikisource.org'};
  const uiCorpus='Белорусские темы · локальный индекс';
  const stop=new Set('на по из и или для этот это такое также была были after that with from about house their гэты гэта гэтых яна яны сваё былі часам'.split(' '));
@@ -65,6 +65,16 @@
   if(j.error||!Array.isArray(j.esearchresult?.idlist)) throw new Error('Invalid PMC search');
   return j.esearchresult.idlist.map(String).filter(x=>/^\d{1,12}$/.test(x));
  }
+ const europeBase='https://www.ebi.ac.uk/europepmc/webservices/rest/';
+ async function europe(window){
+  // window.query was selected locally; reject operators and do not send extra text.
+  if(!/^[\p{L}\p{N} ’'\-]{1,210}$/u.test(window.query)||window.query.split(/ +/).length>8)throw new Error('Invalid query window');
+  const u=europeBase+'search?'+new URLSearchParams({query:'"'+window.query+'" AND OPEN_ACCESS:y',format:'json',pageSize:'3'}).toString().replace(/%[0-9A-F]{2}/g,x=>x.toLowerCase());
+  const j=await json(u,200000,1);
+  if(!Array.isArray(j.resultList?.result))throw new Error('Invalid Europe PMC search');
+  return j.resultList.result.map(x=>typeof x.pmcid==='string'&&/^PMC[1-9]\d{4,11}$/.test(x.pmcid)?x.pmcid.slice(3):null).filter(Boolean);
+ }
+ const pmcURL=id=>'https://pmc.ncbi.nlm.nih.gov/articles/PMC'+id+'/';
  async function rfc(num){
   const url='https://www.rfc-editor.org/rfc/rfc'+num+'.txt';
   const text=await readResponse(url,750000,1);
@@ -108,10 +118,13 @@
   if(online){
    const eligible=windows.map((w,i)=>w.lang==='en'?i:-1).filter(i=>i>=0);
    const subset=eligible.filter((_,i)=>mode==='deep'||i===0||i===eligible.length-1).slice(0,mode==='deep'?6:2);
+   const europeSlots=mode==='deep'?4:mode==='standard'?2:1;
+   const europeSubset=new Set(Array.from({length:Math.min(europeSlots,eligible.length)},(_,i)=>eligible[europeSlots===1?0:Math.round(i*(eligible.length-1)/Math.max(1,Math.min(europeSlots,eligible.length)-1))]));
    for(let i=0;i<windows.length;i++){
     jobs.push(['wiki',i]);
     if(mode==='deep'||i%2===0)jobs.push(['library',i]);
     if(subset.includes(i))jobs.push(['pmc',i]);
+    if(europeSubset.has(i))jobs.push(['europe',i]);
    }
    for(const n of citations)jobs.push(['rfc',n]);
   }
@@ -121,6 +134,7 @@
     const [type,i]=jobs[n];
     try{
      if(type==='pmc')collected[n]=await pmc(windows[i]);
+     else if(type==='europe')collected[n]=await europe(windows[i]);
      else if(type==='rfc')collected[n]=[await rfc(i)];
      else collected[n]=await wiki(windows[i],type,mode);
      states[type].queries++;
@@ -128,24 +142,38 @@
     }catch{states[type].failed++;}
    }
   }));
-  const pools={wiki:[],library:[],pmc:[],rfc:[]};
+  const pools={wiki:[],library:[],pmc:[],europe:[],rfc:[]}, europeanIDs=[];
   for(let i=0;i<jobs.length;i++){
    const type=jobs[i][0];
-   if(type==='pmc')sourceIDs.push(...(collected[i]||[]));else pools[type].push(...(collected[i]||[]));
+   if(type==='pmc')sourceIDs.push(...(collected[i]||[]));else if(type==='europe')europeanIDs.push(...(collected[i]||[]));else pools[type].push(...(collected[i]||[]));
   }
   const explicitPMC=online?Array.from(doc.matchAll(/\bPMC[ \t-]*([1-9]\d{4,11})\b/gi),m=>m[1]).slice(0,5):[];
-  const uniqIDs=[...new Set([...explicitPMC,...sourceIDs])].slice(0,mode==='deep'?5:3);
+  // Alternate results from the two indices within one full-text budget.
+  const ep=new Set(europeanIDs), queue=[];
+  for(let i=0;i<Math.max(europeanIDs.length,sourceIDs.length);i++){
+   if(europeanIDs[i])queue.push(europeanIDs[i]);
+   if(sourceIDs[i])queue.push(sourceIDs[i]);
+  }
+  const uniqIDs=[...new Set([...explicitPMC,...queue])].slice(0,mode==='deep'?6:4);
+  states.europe.candidates=ep.size;
   if(uniqIDs.length){
    try{
     const xml=await ncbi('efetch.fcgi',{id:uniqIDs.join(','),retmode:'xml'});
     const found=parsePMC(xml);states.pmc.queries++;
     if(!Array.isArray(found))throw new Error('Invalid PMC full text');
     // Keep only openly licensed journal text; metadata and abstract are not sources.
-    pools.pmc.push(...found.filter(s=>uniqIDs.some(id=>s.url===('https://pmc.ncbi.nlm.nih.gov/articles/PMC'+id+'/'))));
-    if(pools.pmc.length<uniqIDs.length)states.pmc.failed++;
-   }catch{states.pmc.failed++;}
+    for(const source of found){
+     const id=uniqIDs.find(id=>source.url===pmcURL(id));
+     if(!id)continue;
+     if(ep.has(id))pools.europe.push({...source,provider:'Europe PMC → PubMed Central'});
+     else pools.pmc.push(source);
+    }
+    const available=new Set([...pools.pmc,...pools.europe].map(x=>x.url));
+    if(uniqIDs.some(id=>!available.has(pmcURL(id))))states.pmc.failed++;
+    if(uniqIDs.some(id=>ep.has(id)&&!available.has(pmcURL(id))))states.europe.failed++;
+   }catch{states.pmc.failed++;if(uniqIDs.some(id=>ep.has(id)))states.europe.failed++;}
   }
-  const seen=new Set(), schedule=['rfc','pmc','wiki','library'];
+  const seen=new Set(), schedule=['rfc','europe','pmc','wiki','library'];
   while(sources.length<budget&&schedule.some(t=>pools[t].length)){
    for(const t of schedule){
     let x;

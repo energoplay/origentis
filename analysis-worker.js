@@ -66,7 +66,7 @@ a.update(pages=d.get('pages'),words=len(re.findall(r"[^\\W_]+(?:[-’'][^\\W_]+)
 json.dumps(a,ensure_ascii=False)
 `));
   postMessage({state:'done',result:{...r,date:new Date().toISOString(),coverage,id:data.id,name:data.name,
-    version:'origentis-web-1.1',status:r.percent?'completed_with_limits':'not_completed',
+    version:'origentis-web-1.2',status:r.percent?'completed_with_limits':'not_completed',
     warnings:[...new Set([...warnings,...(r.warnings||[])])]}});
  }catch(err){
   const msg=String(err.message||err);

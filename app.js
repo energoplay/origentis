@@ -119,7 +119,7 @@
   const coverage=r.coverage||{};
   panel.append(node('p','muted','Фрагментов поиска: '+val(coverage.windows_searched)+' из '+val(coverage.windows_total)+' · полных текстов: '+val(coverage.full_texts)+' · символов в расчёте: '+val(r.eligible)));
   if(Number.isFinite(coverage.extracted_pages))panel.append(node('p','muted','Страницы с извлечённым текстом: '+val(coverage.extracted_pages)+' из '+val(r.pages)+' · страницы, откуда успешно опрашивались внешние источники: '+val(coverage.sampled_pages)));
-  const sources=node('div','sources');for(const p of coverage.providers||[]){sources.append(node('span',null,(p.name||p.label||p.id||p.provider||'Источник')+' — '+providerStatus(p.state??p.status)+(Number.isFinite(p.sources)?' · '+val(p.sources)+' текстов':'')));}panel.append(sources);
+  const sources=node('div','sources');for(const p of coverage.providers||[]){sources.append(node('span',null,(p.name||p.label||p.id||p.provider||'Источник')+' — '+providerStatus(p.state??p.status)+(Number.isFinite(p.sources)?' · '+val(p.sources)+' текстов':'')+(Number.isFinite(p.candidates)?' · '+val(p.candidates)+' кандидатов':'')));}panel.append(sources);
   if(coverage.semantic_state)panel.append(node('p','muted','Смысловой и переводной анализ: '+semanticStatus(coverage.semantic_state)+(Number.isFinite(coverage.semantic_candidates)?' · кандидатов: '+val(coverage.semantic_candidates):'')));
   const warning=Array.from(new Set([...(r.warnings||[]),...(coverage.warnings||[])].filter(x=>typeof x==='string'&&x.trim())));
   if(warning.length){const notes=node('ul','notes');warning.forEach(w=>notes.append(node('li',null,w)));panel.append(notes);}
