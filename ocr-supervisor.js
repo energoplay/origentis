@@ -1,16 +1,16 @@
 /* Private outer worker: termination ends this worker and its Tesseract subworker. */
 'use strict';
 let core;
-let running = false;
+let current=null;
 const local = name => new URL('./'+name,self.location.href).href;
 self.onmessage = async ({data}) => {
   const {id,bytes}=data||{};
-  if (running||!(bytes instanceof ArrayBuffer)) return;
-  running=true;
+  if (current||!(bytes instanceof ArrayBuffer)) return;
   const reply=(value)=>self.postMessage({id,...value});
+  let rejectCurrent;
+  const failure=new Promise((_,reject)=>{rejectCurrent=()=>reject(new Error('Tesseract failed'));});
+  current={reply, reject:rejectCurrent};
   try {
-    let reportFailure;
-    const failure=new Promise((_,reject)=>{reportFailure=()=>reject(new Error('Tesseract failed'));});
     if(!core){
       importScripts(local('ocr-tesseract-6.0.1.min.js'));
       core=await Promise.race([failure,self.Tesseract.createWorker(['bel','rus','eng'],1,{
@@ -18,9 +18,9 @@ self.onmessage = async ({data}) => {
         corePath:local(''),
         langPath:local(''),
         workerBlobURL:false, cacheMethod:'none',gzip:true,
-        errorHandler:reportFailure,
+        errorHandler:()=>current?.reject(),
         logger:(x)=>{if(x&&typeof x.status==='string'&&Number.isFinite(x.progress))
-          reply({progress:Math.min(1,Math.max(0,x.progress)),phase:x.status==='recognizing text'?'recognizing':'loading'});
+          current?.reply({progress:Math.min(1,Math.max(0,x.progress)),phase:x.status==='recognizing text'?'recognizing':'loading'});
         },
       })]);
       await Promise.race([failure,core.setParameters({tessedit_pageseg_mode:'3'})]);
@@ -32,5 +32,5 @@ self.onmessage = async ({data}) => {
   } catch {
     // Do not surface original images, worker stacks, URLs or document contents as errors.
     reply({error:'Не удалось распознать изображение локально.'});
-  } finally { running=false; }
+  } finally { current=null; }
 };

@@ -1,52 +1,86 @@
-import collections,re,unicodedata
-_WORD=re.compile(r"[^\W_]+(?:[’'\-][^\W_]+)*",re.UNICODE)
-def _language(word):
-    if re.search(r"[ўЎ]",word): return "be"
-    if re.search(r"[їєґЇЄҐ]",word): return "uk"
-    if re.search(r"[іІ]",word):
-        if re.search(r"\b(?:гэты|беларусі|найбуйнейшы|якія|горад|з'яўляецца|з’яўляецца|сваіх|кніга)\b",word,re.I):return "be"
-        return "uk"
-    if re.search(r"[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]",word):return "pl"
-    if re.search(r"[а-яёА-ЯЁ]",word): return "ru"
-    return "en"
+import bisect, collections, re, unicodedata
 
-def windows(text, limit):
-    """Select bounded short queries throughout the document, not a document prefix."""
-    found=list(_WORD.finditer(text))
-    if len(found)<16 or limit<=0:return []
-    # The union of every query's source words is at most half the document.
-    limit=min(limit,len(found)//16)
-    positions=list(range(0,len(found)-7,8))
-    if positions[-1]!=len(found)-8:positions.append(len(found)-8)
-    normalized=[unicodedata.normalize("NFKC",n.group()).casefold() for n in found]
+_WORD = re.compile(r"[^\W_]+(?:[’'\-][^\W_]+)*", re.UNICODE)
+_PRIVATE = re.compile(r"[^\s]+@[^\s]+|(?:https?://|www\.)\S+|\b(?:\d[ ().\-]?){8,}\b", re.I)
+_BREAK = re.compile(r"\n[ \t\r]*\n+|\f")
+_BE = re.compile(r"\b(?:гэты\w*|беларусі|беларуск\w*|найбуйнейш\w*|які[яхм]|горад\w*|з['’]яўляецца|сваі\w*|кніг\w*|гэт\w*|паводле|звестк\w*|праца\w*|каля|падчас)\b")
+
+def _language(s):
+    if 'ў' in s: return 'be'
+    if re.search(r'[їєґ]',s): return 'uk'
+    if _BE.search(s): return 'be'
+    if 'і' in s: return 'uk'
+    if re.search(r'[ąćęłńóśźż]',s): return 'pl'
+    if re.search(r'[а-яё]',s): return 'ru'
+    return 'en'
+
+def _spread(n,k):
+    if k==1:return [n//2]
+    return [round(i*(n-1)/(k-1)) for i in range(k)] if k else []
+
+def windows(text, limit, blocks=None):
+    """Eligible, disjoint short phrases. Prefer distinct pages before adding density."""
+    tokens=list(_WORD.finditer(text))
+    if len(tokens)<16 or limit<=0:return []
+    limit=min(int(limit),len(tokens)//16)
+    starts=[m.start() for m in tokens]
+    normalized=[unicodedata.normalize("NFKC",m.group()).casefold() for m in tokens]
     freq=collections.Counter(normalized)
+
+    # Real extraction blocks are Python code-point offsets, not rendered page estimates.
+    page_intervals=[]
+    for b in sorted((b for b in (blocks or []) if isinstance(b.get('page'),int)),key=lambda b:b['start']):
+        a,z,p=b['start'],b['end'],b['page']
+        if not (0<=a<z<=len(text)) or (page_intervals and a<page_intervals[-1][1]):continue
+        page_intervals.append((a,z,p))
+    regions=page_intervals or [(0,len(text),None)]
     ranked=[]
-    for s in positions:
-        span=normalized[s:s+8]; asterisk=" ".join(x[:40] for x in span)
-        raw_start,raw_end=found[s].start(),found[s+7].end()
-        before=text[max(0,raw_start-80):raw_start]
-        after=text[raw_end:raw_end+80]
-        # Avoid common explicit PII-shaped substrings, very long terms, or tokens
-        # splitting actual words that are separated by an email/URL.
-        vicinity=before+text[raw_start:raw_end]+after
-        if re.search(r"[^\s]+@[^\s]+|https?://|\b(?:\d[ -]?){8,}\b",vicinity,re.I):continue
-        quality=sum(min(len(x),15)/freq[x] for x in set(span) if len(x)>=4 and not x.isdecimal())
-        if quality<=0 or len(asterisk)>210:continue
-        keywords=sorted(range(len(span)),key=lambda i:(freq[span[i]],-len(span[i]),i))
-        words=" ".join(span[i] for i in sorted(keywords[:5]) if len(span[i])>2)
-        ranked.append((s,quality,{"start":raw_start,"end":raw_end,
-                                  "query":asterisk,"keywords":words,
-                                  "lang":_language(asterisk)}))
-    if not ranked:return []
+    for a,z,page in regions:
+        cursor=a
+        spans=[]
+        for boundary in _BREAK.finditer(text,a,z):
+            spans.append((cursor,boundary.start()))
+            cursor=boundary.end()
+        spans.append((cursor,z))
+        for left,right in spans:
+            i,j=bisect.bisect_left(starts,left),bisect.bisect_left(starts,right)
+            while i+5<=j:
+                end=min(i+8,j)
+                while end-i>=5 and len(' '.join(normalized[i:end]))>210:end-=1
+                if end-i<5:
+                    i+=1; continue
+                a0,z0=starts[i],tokens[end-1].end()
+                phrase=normalized[i:end]
+                if z0<=right and not any(len(word)>40 for word in phrase) and not _PRIVATE.search(text[max(0,a0-80):min(len(text),z0+80)]):
+                    quality=sum(min(len(x),15)/freq[x] for x in set(phrase) if len(x)>=4 and not x.isdecimal())
+                    q=' '.join(phrase)
+                    words=[idx for idx in sorted(range(len(phrase)),key=lambda k:(freq[phrase[k]],-len(phrase[k]),k))[:5] if len(phrase[idx])>2]
+                    keywords=' '.join(phrase[k] for k in sorted(words))
+                    if quality>0:
+                        ranked.append((a0,quality,dict(start=a0,end=z0,query=q,keywords=keywords,lang=_language(q),page=page)))
+                i=end
     if len(ranked)<=limit:return [w for _,_,w in ranked]
     if limit==1:return [max(ranked,key=lambda a:a[1])[2]]
-    groups=[[] for _ in range(limit)]
-    for s,q,w in ranked:
-        groups[min(limit-1,s*limit//len(found))].append((s,q,w))
-    result=[]
-    for i,group in enumerate(groups):
-        if group:
-            pick=group[0] if i==0 else group[-1] if i==limit-1 else max(group,key=lambda a:(a[1],-a[0]))
-            result.append(pick[2])
-    return result
 
+    selected=[]
+    if page_intervals:
+        by_page=collections.defaultdict(list)
+        for e in ranked:by_page[e[2]['page']].append(e)
+        pages=list(by_page)
+        for idx in _spread(len(pages),min(limit,len(pages))):
+            selected.append(max(by_page[pages[idx]],key=lambda e:(e[1],-e[0])))
+    # Stratify the remaining slots by actual document position; refill gaps without emitting duplicates.
+    count=limit-len(selected)
+    if count:
+        keep={x[0] for x in selected}
+        remaining=[e for e in ranked if e[0] not in keep]
+        groups=[[] for _ in range(count)]
+        for e in remaining:groups[min(count-1,e[0]*count//len(text))].append(e)
+        for i,g in enumerate(groups):
+            if g:
+                pick=(g[0] if not selected and not i and count>1 else
+                      g[-1] if i==count-1 and count>1 else max(g,key=lambda e:(e[1],-e[0])))
+                selected.append(pick); keep.add(pick[0])
+        if len(selected)<limit:
+            selected.extend(sorted((e for e in remaining if e[0] not in keep),key=lambda e:(-e[1],e[0]))[:limit-len(selected)])
+    return [w for _,_,w in sorted(selected,key=lambda e:e[0])]

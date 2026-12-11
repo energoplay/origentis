@@ -1,0 +1,46 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const {execFileSync}=require('node:child_process');
+const vm=require('node:vm');
+const corpus=JSON.parse(fs.readFileSync('academic-corpus.json'));
+let sent=0,broken=false;
+const context={self:{},URL,Response,AbortSignal,TextDecoder,fetch:async(url,settings)=>{
+ assert.equal(url,'./academic-corpus.json');assert.equal(settings.credentials,'same-origin');
+ assert.equal(settings.method,undefined);assert.equal(settings.body,undefined);
+ sent++;
+ if(broken)return new Response('fail',{status:503});
+ return Response.json(corpus);
+}};
+const russian='Компьютерное'; // Do not seed any URLs in document text.
+const belarusian='Мэта артыкула – выяўленне падабенстваў і адрозненняў у асвятленні НКС у беларускіх і польскіх медыя, што ў перспектыве можа стаць падставай для выпрацоўкі рэкамендацый па стварэнні этычнага кодэксу журналістаў і іншых актараў, якія працуюць з НКС1.';
+const compile=()=>vm.runInNewContext(fs.readFileSync('academic-corpus.js','utf8'),context);
+(async()=>{
+ compile();
+ const discover=context.self.OrigentisAcademic.corpus;
+ assert.equal(corpus.items.length,6);
+ assert.equal(new Set(corpus.items.map(x=>x.doi)).size,corpus.items.length);
+ for(const x of corpus.items){assert.equal(x.license,'https://creativecommons.org/licenses/by/4.0/');assert.ok(x.authors&&x.text.length>6000);}
+ const [sources,states]=await discover(belarusian,'deep');
+ assert.equal(states.length,2);
+ assert.ok(states.every(x=>x.state==='active'));
+ const src=sources.find(x=>x.url==='https://journals.umcs.pl/sb/article/view/17257');
+ assert.ok(src&&src.text.includes(belarusian));
+ const py=String.raw`from importlib.machinery import SourceFileLoader as L
+import json,sys
+d,s=json.load(sys.stdin)
+r=L('a','match.txt').load_module().analyze({'text':d},s)
+assert r['percent']['borrowed']>95 and r['matches'][0]['source_access']=='full_text',r
+`;
+ execFileSync('python',['-c',py],{input:JSON.stringify([belarusian,sources])});
+ const bg=corpus.items.find(x=>x.url==='https://doklady.bsuir.by/jour/article/view/4344');
+ const sample=bg.text.split('\n').find(x=>x.length>300);
+ const [bgFound]=await discover(sample,'standard');
+ assert.ok(bgFound.some(x=>x.url===bg.url));
+ assert.ok(!context.self.OrigentisAcademic.rank({items:[{...bg,url:'https://example.com/tool'}]},sample,'standard').length);
+ assert.equal(sent,1,'immutable corpus can be reused within a worker');
+ broken=true; compile();
+ const [nothing,status]=await context.self.OrigentisAcademic.corpus(russian,'quick');
+ assert.equal(nothing.length,0);assert.ok(status.every(x=>x.state==='unavailable'));
+ console.log('PASS: 6 licensed academic works; RU + BE official sources; true matcher evidence; same-origin and failure.');
+})().catch(err=>{console.error(err);process.exitCode=1;});

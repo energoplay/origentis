@@ -7,9 +7,11 @@
  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
  const wordlist=t=>Array.from(t.normalize('NFKC').toLowerCase().replace(/ё/g,'е').matchAll(/[\p{L}\p{N}]+/gu),m=>m[0]);
 
- async function readResponse(url,max,attempts=1){
+ async function readResponse(url,max,attempts=1,deadline){
   for(let n=0;n<attempts;n++){
-   const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(8500)});
+   const ms=deadline?Math.min(8500,deadline-Date.now()):8500;
+   if(ms<=0)throw new Error('Search deadline');
+   const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(ms)});
    if(!response.ok){
     if(n===0&&attempts>1&&[502,503,504].includes(response.status)){await sleep(330);continue;}
     throw new Error('HTTP '+response.status);
@@ -26,19 +28,19 @@
    }finally{await rd.cancel().catch(()=>{});}
   }
  }
- const json=async (u,max=950000,attempts=1)=>JSON.parse(await readResponse(u,max,attempts));
+ const json=async (u,max=950000,attempts=1,deadline)=>JSON.parse(await readResponse(u,max,attempts,deadline));
  function wikiParams(window,type,useTerms=false){
    const lang=['ru','be','en','uk','pl'].includes(window.lang)?window.lang:'ru';
    const domain=lang+'.'+domains[type];
    const p={action:'query',format:'json',formatversion:'2',origin:'*',
      generator:'search',gsrsearch:useTerms?window.keywords:'"'+window.query+'"',gsrnamespace:'0',
-     gsrlimit:type==='wiki'?'2':'1',prop:'extracts|info',explaintext:'1',exsectionformat:'plain',inprop:'url',redirects:'1',maxlag:'5'};
+     gsrlimit:'1',prop:'extracts|info',explaintext:'1',exsectionformat:'plain',inprop:'url',redirects:'1',maxlag:'5'};
    return [domain,'https://'+domain+'/w/api.php?'+new URLSearchParams(p)];
  }
- async function wiki(window,type,mode){
+ async function wiki(window,type,keywordFallback,deadline){
   const pull=async(terms)=>{
    const [domain,url]=wikiParams(window,type,terms);
-   const v=await json(url,950000,mode==='deep'?2:1);
+   const v=await json(url,950000,1,deadline);
    if(v.error)throw new Error('MediaWiki API '+String(v.error.code));
    return (v?.query?.pages||[]).flatMap(article=>{
      if(typeof article.extract!=='string'||article.extract.length<120||article.extract.length>280000||typeof article.fullurl!=='string')return [];
@@ -48,36 +50,38 @@
    });
   };
   const full=await pull(false);
-  if(!full.length&&mode==='deep'&&window.keywords){
+  if(!full.length&&keywordFallback&&window.keywords){
    try{return await pull(true);}catch{return full;}
   }
   return full;
  }
  let lastNcbi=0;
- async function ncbi(path,params){
+ async function ncbi(path,params,deadline){
   // Fewer than three requests per second without an API key.
-  const due=Math.max(Date.now(),lastNcbi+390);lastNcbi=due;
+  const due=Math.max(Date.now(),lastNcbi+390);
+  if(deadline&&due>=deadline)throw new Error('Search deadline');
+  lastNcbi=due;
   await sleep(Math.max(0,due-Date.now()));
-  return await readResponse('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'+path+'?'+new URLSearchParams({db:'pmc',tool:'origentis',...params}),1800000,1);
+  return await readResponse('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'+path+'?'+new URLSearchParams({db:'pmc',tool:'origentis',...params}),1800000,1,deadline);
  }
- async function pmc(window){
-  const j=JSON.parse(await ncbi('esearch.fcgi',{term:'"'+window.query+'" AND open access[filter]',retmode:'json',retmax:2}));
+ async function pmc(window,deadline){
+  const j=JSON.parse(await ncbi('esearch.fcgi',{term:'"'+window.query+'" AND open access[filter]',retmode:'json',retmax:2},deadline));
   if(j.error||!Array.isArray(j.esearchresult?.idlist)) throw new Error('Invalid PMC search');
   return j.esearchresult.idlist.map(String).filter(x=>/^\d{1,12}$/.test(x));
  }
  const europeBase='https://www.ebi.ac.uk/europepmc/webservices/rest/';
- async function europe(window){
+ async function europe(window,deadline){
   // window.query was selected locally; reject operators and do not send extra text.
   if(!/^[\p{L}\p{N} ’'\-]{1,210}$/u.test(window.query)||window.query.split(/ +/).length>8)throw new Error('Invalid query window');
   const u=europeBase+'search?'+new URLSearchParams({query:'"'+window.query+'" AND OPEN_ACCESS:y',format:'json',pageSize:'3'}).toString().replace(/%[0-9A-F]{2}/g,x=>x.toLowerCase());
-  const j=await json(u,200000,1);
+  const j=await json(u,200000,1,deadline);
   if(!Array.isArray(j.resultList?.result))throw new Error('Invalid Europe PMC search');
   return j.resultList.result.map(x=>typeof x.pmcid==='string'&&/^PMC[1-9]\d{4,11}$/.test(x.pmcid)?x.pmcid.slice(3):null).filter(Boolean);
  }
  const pmcURL=id=>'https://pmc.ncbi.nlm.nih.gov/articles/PMC'+id+'/';
- async function rfc(num){
+ async function rfc(num,deadline){
   const url='https://www.rfc-editor.org/rfc/rfc'+num+'.txt';
-  const text=await readResponse(url,750000,1);
+  const text=await readResponse(url,750000,1,deadline);
   if(!new RegExp('(?:RFC|Request for Comments:)\\s*'+num+'\\b','i').test(text.slice(0,8000)))throw new Error('Invalid RFC response');
   return {title:'RFC '+num,url,text,provider:labels.rfc};
  }
@@ -110,20 +114,32 @@
    return [results,{name:uiCorpus,state:'active',sources:results.length,indexed:a.items.length}];
   } catch{return [[],{name:uiCorpus,state:'unavailable',sources:0}];}
  }
+ function across(a,count){
+  const n=Math.min(a.length,count);
+  return new Set(Array.from({length:n},(_,i)=>a[n===1?Math.floor(a.length/2):Math.round(i*(a.length-1)/(n-1))]));
+ }
  async function discover(windows,online,mode,doc,parsePMC){
-  const budget={quick:8,standard:18,deep:30}[mode];
+  const budget={quick:8,standard:21,deep:36}[mode], maxChars={quick:850000,standard:1800000,deep:3200000}[mode];
+  const deadline=Date.now()+{quick:16000,standard:32000,deep:57000}[mode], searchDeadline=deadline-8500;
   const states=Object.fromEntries(Object.keys(labels).map(key=>[key,{name:labels[key],state:online?'not_applicable':'disabled',sources:0,queries:0,failed:0}]));
   const jobs=[],worked=new Set(), sourceIDs=[], sources=[],warnings=[];
   const citations=online?rfcIDs(doc):[];
   if(online){
    const eligible=windows.map((w,i)=>w.lang==='en'?i:-1).filter(i=>i>=0);
-   const subset=eligible.filter((_,i)=>mode==='deep'||i===0||i===eligible.length-1).slice(0,mode==='deep'?6:2);
-   const europeSlots=mode==='deep'?4:mode==='standard'?2:1;
-   const europeSubset=new Set(Array.from({length:Math.min(europeSlots,eligible.length)},(_,i)=>eligible[europeSlots===1?0:Math.round(i*(eligible.length-1)/Math.max(1,Math.min(europeSlots,eligible.length)-1))]));
-   for(let i=0;i<windows.length;i++){
-    jobs.push(['wiki',i]);
-    if(mode==='deep'||i%2===0)jobs.push(['library',i]);
-    if(subset.includes(i))jobs.push(['pmc',i]);
+   const allIndices=windows.map((w,i)=>i);
+   const pmcSubset=across(eligible,{quick:1,standard:3,deep:6}[mode]);
+   const europeSubset=across(eligible,{quick:1,standard:2,deep:4}[mode]);
+   const librarySubset=across(allIndices,{quick:2,standard:5,deep:12}[mode]);
+   const keywordSubset=across(allIndices,{quick:0,standard:4,deep:12}[mode]);
+   // Start with anchors across the document. Tight network deadlines should not
+   // turn a deep check into a prefix-only check.
+   const anchors=[...across(allIndices,Math.min(8,allIndices.length))];
+   const used=new Set(anchors);
+   const ordered=[...anchors,...allIndices.filter(i=>!used.has(i))];
+   for(const i of ordered){
+    jobs.push(['wiki',i,keywordSubset.has(i)]);
+    if(librarySubset.has(i))jobs.push(['library',i,false]);
+    if(pmcSubset.has(i))jobs.push(['pmc',i]);
     if(europeSubset.has(i))jobs.push(['europe',i]);
    }
    for(const n of citations)jobs.push(['rfc',n]);
@@ -131,12 +147,13 @@
   const collected=new Array(jobs.length);let next=0;
   await Promise.all(Array.from({length:Math.min(5,jobs.length)},async ()=>{
    for(let n=next++;n<jobs.length;n=next++){
-    const [type,i]=jobs[n];
+    const [type,i,keywords]=jobs[n];
     try{
-     if(type==='pmc')collected[n]=await pmc(windows[i]);
-     else if(type==='europe')collected[n]=await europe(windows[i]);
-     else if(type==='rfc')collected[n]=[await rfc(i)];
-     else collected[n]=await wiki(windows[i],type,mode);
+     if(Date.now()>=searchDeadline)throw new Error('Search deadline');
+     if(type==='pmc')collected[n]=await pmc(windows[i],searchDeadline);
+     else if(type==='europe')collected[n]=await europe(windows[i],searchDeadline);
+     else if(type==='rfc')collected[n]=[await rfc(i,searchDeadline)];
+     else collected[n]=await wiki(windows[i],type,keywords,searchDeadline);
      states[type].queries++;
      if(type!=='rfc')worked.add(i);
     }catch{states[type].failed++;}
@@ -158,7 +175,7 @@
   states.europe.candidates=ep.size;
   if(uniqIDs.length){
    try{
-    const xml=await ncbi('efetch.fcgi',{id:uniqIDs.join(','),retmode:'xml'});
+    const xml=await ncbi('efetch.fcgi',{id:uniqIDs.join(','),retmode:'xml'},deadline);
     const found=parsePMC(xml);states.pmc.queries++;
     if(!Array.isArray(found))throw new Error('Invalid PMC full text');
     // Keep only openly licensed journal text; metadata and abstract are not sources.
@@ -173,19 +190,25 @@
     if(uniqIDs.some(id=>ep.has(id)&&!available.has(pmcURL(id))))states.europe.failed++;
    }catch{states.pmc.failed++;if(uniqIDs.some(id=>ep.has(id)))states.europe.failed++;}
   }
+  let chars=0, excluded=0;
   const seen=new Set(), schedule=['rfc','europe','pmc','wiki','library'];
   while(sources.length<budget&&schedule.some(t=>pools[t].length)){
    for(const t of schedule){
     let x;
     do{x=pools[t].shift();}while(x&&seen.has(x.url));
-    if(x&&sources.length<budget){seen.add(x.url);sources.push(x);states[t].sources++;}
+    if(x&&sources.length<budget){
+     seen.add(x.url);
+     if(chars+x.text.length<=maxChars){chars+=x.text.length;sources.push(x);states[t].sources++;}
+     else{excluded++;}
+    }
    }
   }
+  if(excluded||schedule.some(t=>pools[t].length))warnings.push('Часть найденных материалов не включена: достигнут лимит объёма или количества источников.');
   for(const s of Object.values(states))if(online&&(s.queries||s.failed))s.state=s.queries?(s.failed?'limited':'active'):'unavailable';
   if(!online)warnings.push('Фразы не отправлялись: внешний поиск выключен.');
   else if(!windows.length&&!citations.length)warnings.push('Не удалось выбрать безопасные короткие фрагменты для внешнего поиска.');
   else if(worked.size<windows.length||Object.values(states).some(s=>s.failed))warnings.push('Часть внешних запросов или полных текстов недоступна.');
-  return [sources,{providers:Object.values(states),warnings,windows_total:windows.length,windows_searched:worked.size,positions:windows.map((w,i)=>({start:w.start,end:w.end,checked:worked.has(i)})),semantic_state:'not_configured'}];
+  return [sources,{providers:Object.values(states),warnings,windows_total:windows.length,windows_searched:worked.size,positions:windows.map((w,i)=>({start:w.start,end:w.end,page:w.page??null,checked:worked.has(i)})),semantic_state:'not_configured'}];
  }
  self.OrigentisSources={discover,corpus,localRank};
 })();

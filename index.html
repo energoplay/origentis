@@ -51,11 +51,12 @@
 <div class="control">
 <div class="control-top"><label for="mode">Глубина поиска</label>
 <select id="mode" name="mode"><option value="quick">Быстрая</option><option value="standard" selected>Стандартная</option><option value="deep">Глубокая</option></select>
-<button class="button primary" id="run" type="submit" disabled>Начать проверку</button></div>
+<button class="button primary" id="run" type="submit" disabled>Начать проверку</button><button class="button" id="cancel" type="button" hidden>Отменить проверку</button></div>
 <label class="consent"><input type="checkbox" id="external"> Искать в открытых базах: разрешаю отправлять короткие фрагменты</label>
 <label class="consent"><input type="checkbox" id="scan-ocr" checked> Распознавать сканированные страницы PDF на устройстве</label>
-<label class="consent"><input type="checkbox" id="local-corpus" checked> Сравнить с локальной коллекцией о Беларуси (без отправки текста)</label>
-<details><summary>Свои источники и конфиденциальность</summary><p>Проверка идёт прямо в браузере. Без согласия текст никуда не отправляется. Для сравнения без интернета добавьте свои TXT-источники. При внешнем поиске короткие фрагменты могут получить Википедия, Викитека, PubMed Central и Europe PMC. Запросы к RFC Editor содержат только номер стандарта. Сканы распознаются локально. Для больших сканов действует лимит; пропущенные страницы отмечаются в отчёте.</p>
+<label class="consent"><input type="checkbox" id="local-corpus" checked> Сравнить с локальными материалами о Беларуси и научными статьями (без отправки текста)</label>
+<label class="consent"><input type="checkbox" id="local-semantic"> Искать пересказ и возможный перевод на устройстве (первая загрузка модели около 145 МБ)</label>
+<details><summary>Свои источники и конфиденциальность</summary><p>Проверка идёт прямо в браузере. Без согласия текст никуда не отправляется. Для сравнения без интернета добавьте свои TXT-источники. При внешнем поиске короткие фрагменты могут получить Википедия, Викитека, PubMed Central и Europe PMC. Запросы к RFC Editor содержат только номер стандарта. Смысловая проверка загружает файлы модели, а не ваш документ. Она сравнивает выборку с доступными полными текстами и не меняет процент. Сканы распознаются локально: до 180 страниц PDF и до 12 минут OCR. Если не все страницы прочитаны, отчёт показывает совпадения, но не процент для всего документа.</p>
 <label for="sources">Добавить до пяти известных источников (TXT до 2 МБ каждый, только для этой проверки)</label>
 <input id="sources" type="file" accept=".txt,text/plain" multiple></details>
 </div>

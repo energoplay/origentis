@@ -1,14 +1,21 @@
 'use strict';
 (() => {
- const jobs = new Map(), cap = 20*1024*1024;
+ const jobs = new Map(), active=new Map(), cap=20*1024*1024;
+ const ocrBudgetMs=720000, extendedJobMs=900000, baseJobMs=225000;
+ const timedPage=(parent,ms)=>{
+   const controller=new AbortController(), abort=()=>controller.abort();
+   if(parent.aborted)abort();else parent.addEventListener('abort',abort,{once:true});
+   const timer=setTimeout(abort,ms);
+   return {signal:controller.signal,close(){clearTimeout(timer);parent.removeEventListener('abort',abort);}};
+ };
  const reply=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  async function pdf(file, opts) {
    const api=await import('./pdf.mjs');
    api.GlobalWorkerOptions.workerSrc=new URL('./pdf.worker.mjs',location.href).href;
    const task=api.getDocument({data:new Uint8Array(await file.arrayBuffer()),useSystemFonts:true,disableFontFace:true,
      isEvalSupported:false,useWorkerFetch:false,stopAtErrors:true,enableXfa:false,maxImageSize:24000000,canvasMaxAreaInBytes:96000000});
-   let document, engine=null, ocr=null;
-   const recognized=[],unreadable=[];
+   let document, engine=null, ocr=null, reportPage=null, failures=0, timedOut=false;
+   const recognized=[],unreadable=[],blankPages=[];
    const abort=()=>task.destroy().catch(()=>{});
    opts.signal.addEventListener('abort',abort,{once:true});
    const begin=performance.now();
@@ -18,6 +25,7 @@
     let body='',pos=0,blocks=[];
     for(let i=1;i<=document.numPages;i++){
       opts.signal.throwIfAborted();
+      opts.onStage('Читаем страницу '+i+' из '+document.numPages);
       const page=await document.getPage(i), content=await page.getTextContent({disableNormalization:true});
       let s='',prev=null;
       for(const token of content.items){
@@ -30,22 +38,40 @@
        s+=token.str;prev=token;
       }
       let kind='paragraph';
-      let weak=(s.match(/\p{L}/gu)||[]).length<35;
-      if(opts.ocr){
-       try {
-        engine=engine||await import('./ocr.js');
-        if(!weak)weak=await engine.pdfPageHasLargeRaster(page,api.OPS,{signal:opts.signal});
-        if(weak&&recognized.length<14&&performance.now()-begin<115000){
-         opts.onStage('Распознаём страницу '+i+' из '+document.numPages);
-         ocr=ocr||engine.createLocalOcr({signal:opts.signal,timeoutMs:35000});
-         const text=await engine.extractPdfOcrPage(page,ocr,{signal:opts.signal});
-         if((text.match(/\p{L}/gu)||[]).length>=Math.max(3,Math.min(35,(s.match(/\p{L}/gu)||[]).length))){
-          if(s.trim()&&!text.toLowerCase().includes(s.trim().toLowerCase())&&s.trim().length<100)s=text+'\n'+s;
-          else s=text;
-          kind='ocr';recognized.push(i);weak=false;
+      // A short selectable heading is not missing text. A dominant raster
+      // still needs OCR even if a selectable page number or footer is present.
+      let weak=!s.trim();
+      try {
+       engine=engine||await import('./ocr.js');
+       if(!weak)weak=await engine.pdfPageHasLargeRaster(page,api.OPS,{signal:opts.signal});
+       if(opts.ocr&&weak&&failures<3){
+         const remaining=ocrBudgetMs-(performance.now()-begin);
+         if(remaining<1000){timedOut=true;}
+         else{
+          const title='Распознаём страницу '+i+' из '+document.numPages;
+          opts.onStage(title);
+          reportPage=({phase,progress})=>{
+           if(phase==='recognizing')opts.onStage(title+' · '+Math.round(progress*100)+'%');
+          };
+          const deadline=timedPage(opts.signal,Math.min(35000,remaining));
+          // Reuse a single Tesseract worker to bound memory and load language data once.
+          try{
+           ocr=ocr||engine.createLocalOcr({signal:opts.signal,timeoutMs:35000,onProgress:event=>reportPage?.(event)});
+           const {text,blank}=await engine.extractPdfOcrPage(page,ocr,{signal:deadline.signal});
+           failures=0;
+           if(blank&&!s.trim()){blankPages.push(i);weak=false;}
+           else if(engine.hasReadableOcr(text)&&(text.match(/\p{L}/gu)||[]).length>=Math.min(35,(s.match(/\p{L}/gu)||[]).length)){
+            if(s.trim()&&!text.toLowerCase().includes(s.trim().toLowerCase())&&s.trim().length<100)s=text+'\n'+s;
+            else s=text;
+            kind='ocr';recognized.push(i);weak=false;
+           }
+          }finally{deadline.close();reportPage=null;}
          }
         }
-       }catch(e){if(opts.signal.aborted)throw e;weak=true;}
+      }catch(e){
+       if(opts.signal.aborted)throw e;
+       weak=true;failures++;
+       if(ocr){await ocr.close();ocr=null;}
       }
       if(weak)unreadable.push(i);
       if(body){body+='\f';pos++;}
@@ -55,29 +81,50 @@
     }
     if(!body.trim()||blocks.length===0) throw new Error('В PDF не удалось извлечь текст. Для скана включите распознавание OCR.');
     const warnings=[];
+    const pages = all => {
+     const ranges=[];
+     for(let i=0;i<all.length;){
+      const start=all[i++];let stop=start;
+      while(all[i]===stop+1)stop=all[i++];
+      ranges.push(stop===start?String(start):start+'–'+stop);
+     }
+     return ranges.join(', ');
+    };
     if(recognized.length)warnings.push('Локальный OCR: '+recognized.length+' страниц. Распознавание может содержать ошибки.');
-    if(unreadable.length)warnings.push('Текст извлечён не полностью. Слабый текстовый слой или пропуск OCR: страницы '+unreadable.slice(0,20).join(', ')+(unreadable.length>20?'…':'')+'.');
+    if(blankPages.length)warnings.push('Пустые страницы: '+pages(blankPages)+'.');
+    if(unreadable.length)warnings.push('Текст извлечён не полностью. Слабый текстовый слой или пропуск OCR: страницы '+pages(unreadable)+'.');
+    if(timedOut)warnings.push('Достигнут предел времени OCR (до 12 минут). Для оставшихся страниц попробуйте отдельный PDF.');
+    if(failures>=3)warnings.push('OCR остановлено после трёх ошибок подряд. Остальные страницы проверены на наличие текстового слоя.');
     if(!opts.ocr)warnings.push('OCR PDF выключен. Изображения внутри документа не распознавались.');
-    return {text:body,blocks,pages:document.numPages,warnings,ocr_pages:recognized,unreadable_pages:unreadable};
+    return {text:body,blocks,pages:document.numPages,warnings,ocr_pages:recognized,blank_pages:blankPages,unreadable_pages:unreadable};
    } finally { opts.signal.removeEventListener('abort',abort);if(ocr)await ocr.close();await task.destroy().catch(()=>{}); }
  }
  function run(id,form){
    const file=form.get('document'), sourceFiles=form.getAll('sources').slice(0,5), job=jobs.get(id);
-   let worker, timer, finished=false;
+   let worker, timer, exactResult, finished=false;
    const controller=new AbortController();
    function finish(values){
     if(finished)return;finished=true;
     Object.assign(job,values);
+    active.delete(id);
     controller.abort();
     if(timer)clearTimeout(timer);
     if(worker)worker.terminate();
    }
+   active.set(id,()=>finish({state:'cancelled'}));
    (async()=>{
     if(!file?.size||file.size>cap||!/\.(txt|docx|odt|pdf|png|jpe?g|webp)$/i.test(file.name))throw new Error('Выберите PDF, DOCX, ODT, TXT, PNG, JPEG или WebP до 20 МиБ.');
     if(sourceFiles.some(s=>!s?.size||s.size>2*1024*1024||!/\.txt$/i.test(s.name)))throw new Error('Добавьте только непустые TXT-источники до 2 МиБ.');
     Object.assign(job,{state:'running',stage:'Извлекаем текст на устройстве'});
-    timer=setTimeout(()=>finish({state:'error',error:'Лимит времени проверки. Процент не рассчитан.'}),225000);
     const opts={ocr:form.get('scan_ocr')==='1',signal:controller.signal,onStage:stage=>{if(!finished)job.stage=stage;}};
+    const maximum=opts.ocr&&/\.pdf$/i.test(file.name)?extendedJobMs:baseJobMs;
+    timer=setTimeout(()=>{
+     if(exactResult){
+      exactResult.coverage.semantic_state='unavailable';
+      exactResult.warnings.push('Лимит времени смысловой проверки. Показаны результаты текстового сопоставления.');
+      finish({state:'done',result:exactResult});
+     }else finish({state:'error',error:'Лимит времени проверки. Процент не рассчитан.'});
+    },maximum);
     let doc;
     if(/\.pdf$/i.test(file.name))doc=await pdf(file,opts);
     if(/\.(png|jpe?g|webp)$/i.test(file.name)){
@@ -88,16 +135,18 @@
     if(finished)return;
     worker=new Worker(new URL('./analysis-worker.js',location.href));
     worker.onmessage=({data})=>{
-      if(data.state==='done'||data.state==='error') finish(data); else Object.assign(job,data);
+      if(data.state==='semantic_pending'){exactResult=data.result;job.stage='Готовим локальную модель';}
+      else if(data.state==='done'||data.state==='error') finish(data); else Object.assign(job,data);
     };
     worker.onerror=(e)=>{console.error(e.message);finish({state:'error',error:'Не удалось запустить локальное ядро браузера.'});};
-    worker.postMessage({id, file:doc?null:file, doc, name:file.name, sourceFiles, mode:form.get('mode'), online:form.get('allow_external')==='1',useCorpus:form.get('local_corpus')==='1'});
+    worker.postMessage({id, file:doc?null:file, doc, name:file.name, sourceFiles, mode:form.get('mode'), online:form.get('allow_external')==='1',useCorpus:form.get('local_corpus')==='1',useSemantic:form.get('local_semantic')==='1'});
    })().catch(err=>finish({state:'error',error:String(err.message||err).slice(0,250)}));
  }
  window.OrigentisBrowserApi=async (path,options={})=>{
   const method=options.method||'GET';
   if(path==='/api/check'&&method==='POST'){
    if(!(options.body instanceof FormData))return reply({error:'Не выбран документ.'},400);
+   if(active.size)return reply({error:'Дождитесь окончания текущей проверки или отмените её.'},409);
    if(jobs.size>=20){const oldest=[...jobs].find(([,x])=>x.state==='done'||x.state==='error');if(oldest)jobs.delete(oldest[0]);}
    const id=crypto.randomUUID().replace(/-/g,'');
    jobs.set(id,{id,state:'queued',stage:'Файл получен в браузере'});run(id,options.body);
@@ -105,7 +154,7 @@
   }
   const key=path.match(/^\/api\/jobs\/([a-f0-9]{32})$/)?.[1];
   if(!jobs.has(key))return reply({error:'Проверка не найдена в текущей вкладке.'},404);
-  if(method==='DELETE'){jobs.delete(key);return reply({deleted:true});}
+  if(method==='DELETE'){active.get(key)?.();jobs.delete(key);return reply({deleted:true});}
   return reply(jobs.get(key));
  };
 })();

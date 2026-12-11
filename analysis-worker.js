@@ -1,5 +1,5 @@
 'use strict';
-importScripts('./pyodide.js','./sources-v11.js');
+importScripts('./pyodide.js','./sources-v11.js','./academic-corpus.js');
 const readComponent = async path=>{
  const r=await fetch(path,{credentials:'same-origin'}); if(!r.ok)throw Error('Не удалось загрузить компоненты анализа.'); return r.text();
 };
@@ -15,7 +15,7 @@ self.onmessage=async({data})=>{
   py.FS.writeFile('/tc_windows.py',positioner);
   py.FS.writeFile('/tc_pmc.py',pmcReader);
   py.runPython("import sys, json, re, hashlib\nsys.path.insert(0,'/')\nfrom tc_extract import extract\nfrom tc_match import analyze\nfrom tc_windows import windows\nfrom tc_pmc import read_pmc");
-  const mode=['quick','standard','deep'].includes(data.mode)?data.mode:'standard',limit={quick:4,standard:8,deep:16}[mode];
+  const mode=['quick','standard','deep'].includes(data.mode)?data.mode:'standard',limit={quick:6,standard:14,deep:32}[mode];
   async function extractFile(file){
    py.FS.writeFile('/document-buffer.bin',new Uint8Array(await file.arrayBuffer()));
    py.globals.set('file_name',file.name);
@@ -35,7 +35,8 @@ self.onmessage=async({data})=>{
    } catch {warnings.push('Не удалось прочитать один из TXT-источников.');}
   }
   py.globals.set('check_text',document.text);py.globals.set('search_limit',limit);
-  const fragments=data.online?JSON.parse(py.runPython("json.dumps(windows(check_text, search_limit),ensure_ascii=False)")):[];
+  py.globals.set('blocks_json',JSON.stringify(document.blocks||[]));
+  const fragments=data.online?JSON.parse(py.runPython("json.dumps(windows(check_text, search_limit, json.loads(blocks_json)),ensure_ascii=False)")):[];
   if(data.online)stages('Ищем доступные полные тексты источников');
   const parser=xml=>{
    py.globals.set('pmc_xml',xml);
@@ -43,18 +44,22 @@ self.onmessage=async({data})=>{
    finally{py.globals.delete('pmc_xml');}
   };
   const corpusPromise=data.useCorpus?self.OrigentisSources.corpus(document.text,mode):Promise.resolve([[],{name:'Белорусские темы · локальный индекс',state:'disabled',sources:0}]);
-  const [[remote,coverage],[indexed,indexState]]=await Promise.all([
-   self.OrigentisSources.discover(fragments,data.online,mode,document.text,parser),corpusPromise]);
-  coverage.providers.unshift(indexState);
+  const academicPromise=data.useCorpus?self.OrigentisAcademic.corpus(document.text,mode):self.OrigentisAcademic.disabled();
+  const [[remote,coverage],[indexed,indexState],[academic,academicStates]]=await Promise.all([
+   self.OrigentisSources.discover(fragments,data.online,mode,document.text,parser),corpusPromise,academicPromise]);
+  coverage.providers.unshift(indexState,...academicStates);
   const pages=new Set(), sampled=new Set();
   for(const block of document.blocks||[])if(block.page!=null)pages.add(block.page);
-  for(const w of coverage.positions||[])if(w.checked)for(const b of document.blocks||[])if(b.page!=null&&w.start<b.end&&w.end>b.start)sampled.add(b.page);
+  for(const w of coverage.positions||[])if(w.checked&&w.page!=null)sampled.add(w.page);
+  coverage.document_pages=document.pages??null;
+  coverage.sample_limit=data.online?limit:0;
+  coverage.pages_selected=new Set(fragments.map(w=>w.page).filter(p=>p!=null)).size;
   coverage.extracted_pages=pages.size||null;coverage.sampled_pages=sampled.size;
   coverage.providers.unshift({name:'Локальные TXT',state:local.length?'active':'not_configured',sources:local.length});
-  const all=[...new Map([...remote,...indexed,...local].map(x=>[x.url,x])).values()];
+  const all=[...new Map([...remote,...indexed,...academic,...local].map(x=>[x.url,x])).values()];
   coverage.full_texts=all.length;
   warnings.push(...coverage.warnings);
-  warnings.push('Веб-версия: поиск ограничен указанными источниками; общего веб-индекса и модели перевода нет.');
+  warnings.push('Веб-версия: поиск ограничен указанными источниками; общего веб-индекса нет.');
   stages('Сопоставляем текст и проверяем совпадения');
   py.globals.set('tc_data',JSON.stringify({document,all,mode}));
   const r=JSON.parse(py.runPython(`
@@ -65,9 +70,33 @@ t=d['text']
 a.update(pages=d.get('pages'),words=len(re.findall(r"[^\\W_]+(?:[-’'][^\\W_]+)*", t)),chars_with_spaces=len(t),chars_without_spaces=sum(not c.isspace() for c in t))
 json.dumps(a,ensure_ascii=False)
 `));
-  postMessage({state:'done',result:{...r,date:new Date().toISOString(),coverage,id:data.id,name:data.name,
-    version:'origentis-web-1.2',status:r.percent?'completed_with_limits':'not_completed',
-    warnings:[...new Set([...warnings,...(r.warnings||[])])]}});
+  coverage.semantic_state=data.useSemantic?'not_run':'disabled';
+  const incomplete=Boolean(document.unreadable_pages?.length);
+  if(incomplete)warnings.push('Процент для всего PDF не показан: не все страницы прочитаны. Подтверждённые совпадения из прочитанного текста сохранены.');
+  const base={...r,date:new Date().toISOString(),coverage,id:data.id,name:data.name,
+    version:'origentis-web-1.3',status:r.percent||incomplete?'completed_with_limits':'not_completed',
+    incomplete_document:incomplete,percent:incomplete?null:r.percent,
+    warnings:[...new Set([...warnings,...(r.warnings||[])])]};
+  if(data.useSemantic&&all.length){
+   // A global timeout or unavailable model must never discard completed exact comparison.
+   postMessage({state:'semantic_pending',result:base});
+   const semantic=await new Promise(resolve=>{
+    let w=null;const settle=result=>{clearTimeout(timer);w?.terminate();resolve(result);};
+    const timer=setTimeout(()=>settle({state:'unavailable',rows:[]}),100000);
+    try {
+     w=new Worker(new URL('./semantic-worker.mjs',self.location.href),{type:'module'});
+     w.onmessage=({data:event})=>{if(event.state==='progress')stages(event.stage);else settle(event);};
+     w.onerror=()=>settle({state:'unavailable',rows:[]});
+     w.postMessage({document,sources:all,matches:r.matches,mode});
+    }catch{settle({state:'unavailable',rows:[]});}
+   });
+   coverage.semantic_state=semantic.state;
+   coverage.semantic_sampling=semantic.sampling;
+   coverage.semantic_candidates=semantic.rows.length;
+   base.suspicions=[...(base.suspicions||[]),...semantic.rows];
+   if(semantic.state==='unavailable')base.warnings.push('Локальная смысловая модель не загрузилась или не уложилась в лимит. Показаны результаты текстового сопоставления.');
+  }
+  postMessage({state:'done',result:base});
  }catch(err){
   const msg=String(err.message||err);
   postMessage({state:'error',error:msg.split('\n').filter(Boolean).at(-1)?.slice(0,250)||'Проверку не удалось завершить.'});

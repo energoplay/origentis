@@ -5,7 +5,7 @@
  const ext=/\.(?:pdf|docx|txt|odt|png|jpe?g|webp)$/i;
  const limit=20*1024*1024;
  const history=new Map();
- let file=null, busy=false, latest=null;
+ let file=null,busy=false,latest=null,activeCheck=null;
  const stages={
    uploaded:'Файл загружен',queued:'Ожидание обработки',extracting:'Извлекаем текст из документа',extract:'Извлекаем текст из документа',
    preparing:'Готовим фрагменты по всему документу',prepare:'Готовим фрагменты по всему документу',
@@ -44,7 +44,9 @@
   busy=flag;
   $('run').disabled=flag||!file;$('document').disabled=flag;$('sources').disabled=flag;$('mode').disabled=flag;$('external').disabled=flag;
   $('check-form').setAttribute('aria-busy',String(flag));
+  for(const id of ['scan-ocr','local-semantic','local-corpus'])$(id).disabled=flag;
   $('run').textContent=flag?'Проверяем…':'Начать проверку';
+  $('cancel').hidden=!flag;$('cancel').disabled=!flag;
  }
  function ensureURL(v){
   if(typeof v!=='string')return null;
@@ -111,15 +113,17 @@
    const bar=node('div','meter');bar.setAttribute('aria-hidden','true');
    for(const k in labels){const i=node('i');i.style.width=Math.max(0,Math.min(100,Number(r.percent[k])||0))+'%';i.style.background=colors[k];bar.append(i);}
    panel.append(grid,bar);
-  }else panel.append(node('p','notes','Недостаточно данных для процента'));
+  }else panel.append(node('p','notes',r.incomplete_document?'Процент скрыт: не все страницы PDF прочитаны.':'Недостаточно данных для процента'));
   panel.append(node('h4',null,'Информация о документе'));
   const grid=node('div','metrics');
   [['Страниц',r.pages],['Слов',r.words],['Символов с пробелами',r.chars_with_spaces],['Символов без пробелов',r.chars_without_spaces]].forEach(([l,v])=>{const div=node('div','metric');div.append(node('small',null,l),node('b',null,val(v)));grid.append(div);});
   panel.append(grid,node('h4',null,'Охват проверки'));
   const coverage=r.coverage||{};
   panel.append(node('p','muted','Фрагментов поиска: '+val(coverage.windows_searched)+' из '+val(coverage.windows_total)+' · полных текстов: '+val(coverage.full_texts)+' · символов в расчёте: '+val(r.eligible)));
-  if(Number.isFinite(coverage.extracted_pages))panel.append(node('p','muted','Страницы с извлечённым текстом: '+val(coverage.extracted_pages)+' из '+val(r.pages)+' · страницы, откуда успешно опрашивались внешние источники: '+val(coverage.sampled_pages)));
+  if(Number.isFinite(coverage.extracted_pages))panel.append(node('p','muted','Страницы с извлечённым текстом: '+val(coverage.extracted_pages)+' из '+val(r.pages)+(coverage.sample_limit?' · поиск по фразам: '+val(coverage.sampled_pages)+' из '+val(coverage.pages_selected)+' выбранных страниц':'')));
   const sources=node('div','sources');for(const p of coverage.providers||[]){sources.append(node('span',null,(p.name||p.label||p.id||p.provider||'Источник')+' — '+providerStatus(p.state??p.status)+(Number.isFinite(p.sources)?' · '+val(p.sources)+' текстов':'')+(Number.isFinite(p.candidates)?' · '+val(p.candidates)+' кандидатов':'')));}panel.append(sources);
+  const sem=coverage.semantic_sampling;
+  if(sem?.documents_checked&&sem?.sources_checked)panel.append(node('p','muted','Смысловая выборка: фрагментов документа '+val(sem.documents_checked)+' из '+val(sem.documents_total)+' · фрагментов источников '+val(sem.sources_checked)+' из '+val(sem.sources_total)));
   if(coverage.semantic_state)panel.append(node('p','muted','Смысловой и переводной анализ: '+semanticStatus(coverage.semantic_state)+(Number.isFinite(coverage.semantic_candidates)?' · кандидатов: '+val(coverage.semantic_candidates):'')));
   const warning=Array.from(new Set([...(r.warnings||[]),...(coverage.warnings||[])].filter(x=>typeof x==='string'&&x.trim())));
   if(warning.length){const notes=node('ul','notes');warning.forEach(w=>notes.append(node('li',null,w)));panel.append(notes);}
@@ -137,24 +141,36 @@
   return value;
  }
  const pause=ms=>new Promise(r=>setTimeout(r,ms));
+ const removeCheck=id=>request('/api/jobs/'+encodeURIComponent(id),{method:'DELETE'});
+ $('cancel').addEventListener('click',()=>{
+  if(!activeCheck||activeCheck.cancelled)return;
+  activeCheck.cancelled=true;$('cancel').disabled=true;
+  if(activeCheck.id)activeCheck.deleting=removeCheck(activeCheck.id).catch(()=>{});
+  notice('Проверка отменена.');
+ });
  $('check-form').addEventListener('submit',async e=>{
   e.preventDefault();if(busy||!file)return;
   const data=new FormData();
   data.append('document',file,file.name);data.append('mode',$('mode').value);
   if($('external').checked)data.append('allow_external','1');
+  if($('local-semantic').checked)data.append('local_semantic','1');
   if($('scan-ocr').checked)data.append('scan_ocr','1');
   if($('local-corpus').checked)data.append('local_corpus','1');
   for(const f of Array.from($('sources').files).slice(0,5))data.append('sources',f,f.name);
   latest=null;$('result').hidden=true;$('result').replaceChildren();$('empty-report').hidden=false;
   busyState(true);notice('Читаем документ на устройстве…');
-  let id;
+  const current={id:null,cancelled:false,deleting:null};
+  activeCheck=current;
   try{
-   ({id}=await request('/api/check',{method:'POST',body:data}));if(typeof id!=='string'||!id)throw new Error('Проверка не была запущена.');
-   const end=Date.now()+7*60*1000;
+   const {id}=await request('/api/check',{method:'POST',body:data});if(typeof id!=='string'||!id)throw new Error('Проверка не была запущена.');
+   current.id=id;
+   if(current.cancelled){await removeCheck(id).catch(()=>{});return;}
+   const end=Date.now()+16*60*1000;
    let failures=0;
-   while(Date.now()<end){
+   while(!current.cancelled&&Date.now()<end){
     let job;
-    try{job=await request('/api/jobs/'+encodeURIComponent(id));failures=0;}catch(err){if(++failures>=3)throw err;notice('Связь прервалась. Уточняем статус…');await pause(failures*1000);continue;}
+    try{job=await request('/api/jobs/'+encodeURIComponent(id));failures=0;}catch(err){if(current.cancelled)return;if(++failures>=3)throw err;notice('Связь прервалась. Уточняем статус…');await pause(failures*1000);continue;}
+    if(current.cancelled)return;
     if(job.state==='error')throw new Error(typeof job.error==='string'?job.error:'Документ не удалось обработать.');
     if(job.state==='done'){
      if(!job.result)throw new Error('Проверка не вернула результата.');
@@ -163,9 +179,12 @@
     }
     notice(stage(job.stage)+'…');await pause(950);
    }
-   throw new Error('Проверка заняла больше ожидаемого. Сервер не подтвердил завершение; процент не рассчитан.');
+   if(!current.cancelled){
+    await removeCheck(id).catch(()=>{});
+    throw new Error('Проверка заняла больше ожидаемого времени. Процент не рассчитан.');
+   }
   }catch(err){
-   notice(err?.message||'Проверку завершить не удалось.',true);
-  }finally{busyState(false);}
+   if(!current.cancelled)notice(err?.message||'Проверку завершить не удалось.',true);
+  }finally{await current.deleting;activeCheck=null;busyState(false);}
  });
 })();

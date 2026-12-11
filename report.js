@@ -7,8 +7,8 @@
  const labels={original:'Без найденных совпадений',borrowed:'Заимствования',quoted:'Цитирования',self:'Самоцитирования'};
  const colors={original:'#7864ef',borrowed:'#bcacfe',quoted:'#4fc2ae',self:'#f2ad5d'};
  const status=s=>({completed:'Проверка завершена',completed_with_limits:'Завершена с ограничениями',not_completed:'Проверка не завершена',limited:'Завершена с ограничениями'})[s]||'Статус не подтверждён';
- const semanticStatus=s=>({active:'выполнен по доступным текстам',unavailable:'недоступен',not_configured:'не настроен',not_run:'не запускался',disabled:'отключён'})[s]||'статус не определён';
- const providerStatus=s=>({active:'Активен',available:'Доступен',limited:'Ограничен',unavailable:'Недоступен',disabled:'Отключён',not_configured:'Не настроен',not_enabled:'Не разрешён',ok:'Активен',partial:'Ограничен',error:'Недоступен'})[s]||s||'Не указан';
+ const semanticStatus=s=>({active:'выполнен по доступным текстам',limited:'выполнен по выборке',unavailable:'недоступен',not_configured:'не настроен',not_run:'не запускался',disabled:'отключён'})[s]||'статус не определён';
+ const providerStatus=s=>({active:'Активен',available:'Доступен',limited:'Ограничен',unavailable:'Недоступен',disabled:'Отключён',not_configured:'Не настроен',not_enabled:'Не разрешён',not_applicable:'Не применялся',ok:'Активен',partial:'Ограничен',error:'Недоступен'})[s]||s||'Не указан';
  function pdfFromCanvas(c){
    const image=Uint8Array.from(atob(c.toDataURL('image/jpeg',.94).split(',')[1]),x=>x.charCodeAt(0));
    const enc=new TextEncoder(), chunks=[], offsets=[0];let size=0;
@@ -56,7 +56,7 @@
    g.textAlign='center';txt(r.percent?pct(r.percent.original):'—',cx,cy+4,43,ink,770);txt('Оригинальность',cx,cy+37,19,mute,620);g.textAlign='left';
    Object.keys(labels).forEach((k,i)=>{const y=377+i*51;box(391,y-17,20,20,colors[k],colors[k]);fit(labels[k],427,y,280,18,ink,630);if(k==='self'&&!r.counts?.self){fit('Авторство не проверялось',709,y,173,16,mute);}else{fit(pct(r.percent?.[k]),709,y,105,22,ink,750);fit(val(r.counts?.[k]),819,y,75,18,mute);}if(i<3)divider(390,y+13,482)});
    box(899,355,276,197,'#f4f0fe','#eee8fb');fit(r.percent?'Как читать результат':'Недостаточно данных',915,396,239,20,accent,740);
-   wrap(r.percent?'Доля текста без найденных совпадений только в проверенных источниках.':'Процент не вычислен: проверка не дала достаточного сравнения с источниками.',915,435,238,19,4);
+   wrap(r.percent?'Доля текста без найденных совпадений только в проверенных источниках.':(r.incomplete_document?'Процент скрыт: не все страницы PDF прочитаны.':'Процент не вычислен: проверка не дала достаточного сравнения с источниками.'),915,435,238,19,4);
    txt('Информация о документе',67,627,30,ink,750);box(67,649,1108,105);
    const metrics=[['Страниц',r.pages],['Слов',r.words],['Символов с пробелами',r.chars_with_spaces],['Символов без пробелов',r.chars_without_spaces]];
    metrics.forEach(([k,v],i)=>{if(i)vr(67+i*277,668,62);fit(k,87+i*277,687,242,19,mute);fit(val(v),87+i*277,725,238,28,ink,750)});

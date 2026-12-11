@@ -104,6 +104,11 @@ export function createLocalOcr({signal,onProgress,timeoutMs=45000}={}){
  };
 }
 
+export function hasReadableOcr(text){
+ const words=text.match(/\p{L}{2,}/gu)||[];
+ return words.length>=3&&words.reduce((sum,w)=>sum+Array.from(w).length,0)>=12;
+}
+
 function imageDocument(text){
  if((text.match(/\p{L}/gu)||[]).length<8)throw new Error('На изображении не удалось распознать достаточно текста.');
  const body=text.trim(), blocks=[];
@@ -160,7 +165,24 @@ export async function extractPdfOcrPage(page, session,{signal}={}){
    render=page.render({canvasContext:ctx,viewport:vp,background:'#fff'});
    await render.promise;
    checkAbort(signal);
-   return await session.recognizes(await pngBytes(canvas,signal));
+   const bytes=await pngBytes(canvas,signal);
+   const abort=()=>session.close();
+   signal?.addEventListener('abort',abort,{once:true});
+   let text;
+   try{checkAbort(signal);text=await session.recognizes(bytes);}
+   finally{signal?.removeEventListener('abort',abort);}
+   checkAbort(signal);
+   // Only a genuinely white render counts as a blank page. Dark, noisy or
+   // image-only pages without readable text remain explicitly incomplete.
+   let blank=false;
+   if(!hasReadableOcr(text)){
+    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    blank=true;
+    for(let i=0;i<pixels.length;i+=4){
+     if(pixels[i]<250||pixels[i+1]<250||pixels[i+2]<250){blank=false;break;}
+    }
+   }
+   return {text,blank};
  } catch(e) { checkAbort(signal);throw e; }
  finally { signal?.removeEventListener('abort',cancel);canvas.width=canvas.height=0; }
 }
