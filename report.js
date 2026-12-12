@@ -40,8 +40,8 @@
    const full=c.width;g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
    curve(651,0,1240,177,882,62,972,285,'#f3edfe');curve(772,0,1240,126,934,0,979,202,'#e9dfff');curve(887,0,1240,69,1016,76,1080,6,'#ddceff');
    curve(0,1647,full,1634,420,1880,652,1550,'#f3edfe');curve(0,1700,full,1675,420,1586,810,1822,'#e8ddff');
-   logo(63,47);txt('Origentis',140,84,38,ink,800);txt('Проверка на заимствования',141,114,17,mute);
-   vr(445,50,73);txt('ОТЧЁТ О ПРОВЕРКЕ',475,80,23,ink,750);txt('ТЕКСТОВЫХ СОВПАДЕНИЙ',475,111,21,ink,750);
+   logo(63,47);txt('Origentis',140,84,38,ink,800);fit('Антиплагиат и анализ ИИ',141,114,295,17,mute);
+   vr(445,50,73);txt('ОТЧЁТ О ПРОВЕРКЕ',475,80,23,ink,750);txt('ЗАИМСТВОВАНИЯ И ИИ',475,111,21,ink,750);
    box(910,51,255,36,'#eee8ff','#e9e3fc');fit('№ '+(r.id||'—'),923,76,230,18,accent,720);fit(date(r.date),931,112,250,17,mute);
    divider(65,148,1110);
    box(67,175,82,82,'#f3eeff','#f0e9ff');txt('▤',89,223,31,accent,700);txt('ФАЙЛ',84,246,14,accent,700);
@@ -82,13 +82,19 @@
      if(i<3)divider(84,y+32,1072);
    });
    if(ms.length>4)txt('Показаны 4 совпадения из '+val(ms.length)+'. Полный список в интерфейсе проверки.',68,1338,17,mute);
-   txt('Ограничения и примечания',67,1384,26,ink,740);
+   txt('Признаки использования ИИ · экспериментальный анализ',67,1378,23,ink,740);
+ const ai=r.ai_style;
+ fit(ai?.state==='indicators'?'Предложений: '+val(ai.sentences)+' · вариативность: '+val(ai.variation)+' · повторные начала: '+val(ai.repeated)+' · типовые выражения: '+val(ai.templates):ai?.state==='insufficient'?'Недостаточно текста для анализа признаков ИИ.':'Анализ признаков ИИ не выполнен.',67,1406,1108,18,mute);
+ fit('Не является вероятностью генерации или доказательством авторства.'+(ai?.incomplete?' Извлечена не вся работа.':''),67,1431,1108,17,mute);
+ txt('Ограничения и примечания',67,1464,23,ink,740);
    const notes=[...(r.warnings||[]),...(coverage.warnings||[])].filter(x=>typeof x==='string'&&x.trim());
    if(coverage.semantic_state)notes.unshift('Смысловой и переводной анализ: '+semanticStatus(coverage.semantic_state)+'.');
-   const warnings=Array.from(new Set(notes));box(67,1406,1108,128,'#f8f5fe','#e8e1f8');
-   wrap((warnings.length?warnings.slice(0,3).join(' · ')+' ':'')+'Отсутствие найденных совпадений не доказывает авторство или оригинальность во всём интернете.',87,1444,1071,20,3);
-   divider(67,1587,1108);logo(70,1610);txt('Отчёт сформирован системой Origentis',151,1644,23,ink,720);
-   txt('Результат зависит от доступных источников, настроек поиска и извлечённого текста.',151,1675,18,mute);txt('1 / 1',1125,1675,19,mute,700);
+   const warnings=Array.from(new Set(notes));box(67,1480,1108,90,'#f8f5fe','#e8e1f8');
+   wrap((warnings.length?warnings.slice(0,3).join(' · ')+' ':'')+'Отсутствие найденных совпадений не доказывает авторство или оригинальность во всём интернете.',87,1510,1071,17,3);
+   divider(67,1587,900);logo(70,1610);txt('Отчёт сформирован системой Origentis',151,1639,23,ink,720);
+   fit('Результат зависит от источников и извлечённого текста.',151,1668,815,18,mute);
+ try{window.OrigentisShare.draw(g,r,995,1575,176);fit('QR: сводка, не подтверждение подлинности',151,1697,815,17,mute);}catch{fit('QR-код недоступен.',151,1697,815,17,mute);}
+ txt('1 / 1',915,1730,16,mute,700);
    return c;
  }
  window.OrigentisReport={pdfFromCanvas,drawReport,val,pct,date,labels,colors,status,providerStatus,semanticStatus};

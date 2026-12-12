@@ -120,7 +120,12 @@
    for(const k in labels){const i=node('i');i.style.width=Math.max(0,Math.min(100,Number(r.percent[k])||0))+'%';i.style.background=colors[k];bar.append(i);}
    panel.append(grid,bar);
   }else if(!r.score)panel.append(node('p','notes',r.incomplete_document?'Процент скрыт: не все страницы PDF прочитаны.':'Недостаточно данных для процента'));
-  panel.append(node('h4',null,'Информация о документе'));
+  const ai=node('section','ai-panel');ai.append(node('h4',null,'Признаки использования ИИ · экспериментальный анализ'));const as=r.ai_style;
+ if(as?.state==='indicators')ai.append(node('p',null,'Предложений: '+val(as.sentences)+' · вариативность длины: '+val(as.variation)+' · повторные начала: '+val(as.repeated)+' · типовые выражения: '+val(as.templates)));
+ else ai.append(node('p',null,as?.state==='insufficient'?'Недостаточно текста: нужно минимум 150 слов и 8 предложений.':'Анализ признаков ИИ недоступен.'));
+ ai.append(node('p','muted','Не является вероятностью генерации или доказательством авторства.'+(as?.incomplete?' Извлечена не вся работа.':'')));panel.append(ai);
+ const share=node('a','report-share-link','Открыть сводку по QR-ссылке');share.href=window.OrigentisShare.url(r);share.target='_blank';share.rel='noopener noreferrer';panel.append(share);
+ panel.append(node('h4',null,'Информация о документе'));
   const grid=node('div','metrics');
   [['Страниц',r.pages],['Слов',r.words],['Символов с пробелами',r.chars_with_spaces],['Символов без пробелов',r.chars_without_spaces]].forEach(([l,v])=>{const div=node('div','metric');div.append(node('small',null,l),node('b',null,val(v)));grid.append(div);});
   panel.append(grid,node('h4',null,'Охват проверки'));

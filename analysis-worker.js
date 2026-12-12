@@ -1,5 +1,5 @@
 'use strict';
-importScripts('./pyodide.js','./sources-v11.js','./academic-corpus.js','./score-policy.js');
+importScripts('./pyodide.js','./sources-v11.js','./academic-corpus.js','./score-policy.js','./ai-style.js');
 const readComponent = async path=>{
  const r=await fetch(path,{credentials:'same-origin'}); if(!r.ok)throw Error('Не удалось загрузить компоненты анализа.'); return r.text();
 };
@@ -77,7 +77,7 @@ json.dumps(a,ensure_ascii=False)
   const explicit=local.filter(x=>(x.text.match(/[\p{L}\p{N}]+/gu)||[]).length>=8).length;
   const score=self.OrigentisScorePolicy.evaluate({result:r,coverage,online:data.online,explicit,incomplete});
   const base={...r,date:new Date().toISOString(),coverage,id:data.id,name:data.name,score,
-    version:'origentis-web-1.4',status:r.percent||incomplete?'completed_with_limits':'not_completed',
+    ai_style:self.OrigentisAI.analyze(document.text,incomplete),version:'origentis-web-1.5',status:r.percent||incomplete?'completed_with_limits':'not_completed',
     incomplete_document:incomplete,percent:score.state==='hidden'?null:r.percent,
     counts:score.state==='hidden'?{...r.counts,original:null}:r.counts,
     warnings:[...new Set([...warnings,...(r.warnings||[])])]};
