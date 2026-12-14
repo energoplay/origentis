@@ -11,8 +11,10 @@
  const reply=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
  async function pdf(file, opts) {
    const api=await import('./pdf.mjs');
+   opts.signal.throwIfAborted();
    api.GlobalWorkerOptions.workerSrc=new URL('./pdf.worker.mjs',location.href).href;
-   const task=api.getDocument({data:new Uint8Array(await file.arrayBuffer()),useSystemFonts:true,disableFontFace:true,
+   const bytes=new Uint8Array(await file.arrayBuffer());opts.signal.throwIfAborted();
+   const task=api.getDocument({data:bytes,useSystemFonts:true,disableFontFace:true,
      isEvalSupported:false,useWorkerFetch:false,stopAtErrors:true,enableXfa:false,maxImageSize:24000000,canvasMaxAreaInBytes:96000000});
    let document, engine=null, ocr=null, reportPage=null, failures=0, timedOut=false;
    const recognized=[],unreadable=[],blankPages=[];
@@ -21,12 +23,15 @@
    const begin=performance.now();
    try {
     document=await task.promise;
+    opts.onStats({pagesTotal:document.numPages,pagesProcessed:0});
     if(document.numPages>180) throw new Error('Веб-версия принимает PDF до 180 страниц.');
-    let body='',pos=0,blocks=[];
+    let body='',pos=0,blocks=[],words=0;
     for(let i=1;i<=document.numPages;i++){
       opts.signal.throwIfAborted();
       opts.onStage('Читаем страницу '+i+' из '+document.numPages);
-      const page=await document.getPage(i), content=await page.getTextContent({disableNormalization:true});
+      let page,content;
+      try{page=await document.getPage(i);content=await page.getTextContent({disableNormalization:true});}
+      catch(e){if(opts.signal.aborted)throw e;page?.cleanup();unreadable.push(i);opts.onStats({pagesProcessed:i,pagesReadable:blocks.length});continue;}
       let s='',prev=null;
       for(const token of content.items){
        if(typeof token.str!=='string') continue;
@@ -77,7 +82,8 @@
       if(body){body+='\f';pos++;}
       if(s.trim()){const size=Array.from(s).length;blocks.push({start:pos,end:pos+size,page:i,kind});pos+=size;body+=s;}
       if(pos>600000)throw new Error('Извлечённый текст превысил лимит веб-версии; процент не рассчитан.');
-      page.cleanup();
+      words+=(s.match(/[\p{L}\p{N}]+(?:[-’'][\p{L}\p{N}]+)*/gu)||[]).length;
+      opts.onStats({pagesProcessed:i,pagesReadable:blocks.length,words});page.cleanup();
     }
     if(!body.trim()||blocks.length===0) throw new Error('В PDF не удалось извлечь текст. Для скана включите распознавание OCR.');
     const warnings=[];
@@ -102,10 +108,11 @@
  function run(id,form){
    const file=form.get('document'), sourceFiles=form.getAll('sources').slice(0,5), job=jobs.get(id);
    let worker, timer, exactResult, finished=false;
+   const update=(values)=>{if(finished)return;const {stats,step,limitedStep,...rest}=values;Object.assign(job,rest);if(stats)Object.assign(job.stats,stats);if(Number.isInteger(step))job.step=Math.max(job.step,step);if(Number.isInteger(limitedStep)&&!job.limitedSteps.includes(limitedStep))job.limitedSteps.push(limitedStep);};
    const controller=new AbortController();
    function finish(values){
     if(finished)return;finished=true;
-    Object.assign(job,values);
+    Object.assign(job,values);job.finishedAt=Date.now();
     active.delete(id);
     controller.abort();
     if(timer)clearTimeout(timer);
@@ -115,13 +122,14 @@
    (async()=>{
     if(!file?.size||file.size>cap||!/\.(txt|docx|odt|pdf|png|jpe?g|webp)$/i.test(file.name))throw new Error('Выберите PDF, DOCX, ODT, TXT, PNG, JPEG или WebP до 20 МиБ.');
     if(sourceFiles.some(s=>!s?.size||s.size>2*1024*1024||!/\.txt$/i.test(s.name)))throw new Error('Добавьте только непустые TXT-источники до 2 МиБ.');
-    Object.assign(job,{state:'running',stage:'Извлекаем текст на устройстве'});
-    const opts={ocr:form.get('scan_ocr')==='1',signal:controller.signal,onStage:stage=>{if(!finished)job.stage=stage;}};
+    await window.OrigentisFileCheck.validate(file);if(finished)return;
+    update({state:'running',step:1,stage:'Извлекаем текст на устройстве'});
+    const opts={ocr:form.get('scan_ocr')==='1',signal:controller.signal,onStage:stage=>update({stage,step:1}),onStats:stats=>update({stats})};
     const maximum=opts.ocr&&/\.pdf$/i.test(file.name)?extendedJobMs:baseJobMs;
     timer=setTimeout(()=>{
      if(exactResult){
       exactResult.coverage.semantic_state='unavailable';
-      exactResult.warnings.push('Лимит времени смысловой проверки. Показаны результаты текстового сопоставления.');
+      exactResult.warnings.push('Лимит времени смысловой проверки. Показаны результаты текстового сопоставления.');job.limitedSteps.push(4);
       finish({state:'done',result:exactResult});
      }else finish({state:'error',error:'Лимит времени проверки. Процент не рассчитан.'});
     },maximum);
@@ -135,12 +143,13 @@
     if(finished)return;
     worker=new Worker(new URL('./analysis-worker.js',location.href));
     worker.onmessage=({data})=>{
-      if(data.state==='semantic_pending'){exactResult=data.result;job.stage='Готовим локальную модель';}
-      else if(data.state==='done'||data.state==='error') finish(data); else Object.assign(job,data);
+      if(finished)return;
+      if(data.state==='semantic_pending'){exactResult=data.result;update({stage:'Дополнительное смысловое сопоставление',step:6});}
+      else if(data.state==='done'||data.state==='error'){if(data.state==='error'&&exactResult){exactResult.coverage.semantic_state='unavailable';exactResult.warnings.push('Дополнительный анализ прерван. Основные показатели сохранены.');job.limitedSteps.push(4);finish({state:'done',result:exactResult});}else finish(data);}else update(data);
     };
-    worker.onerror=(e)=>{console.error(e.message);finish({state:'error',error:'Не удалось запустить локальное ядро браузера.'});};
+    worker.onerror=()=>{if(exactResult){exactResult.coverage.semantic_state='unavailable';exactResult.warnings.push('Дополнительный анализ прерван. Основные показатели сохранены.');job.limitedSteps.push(4);finish({state:'done',result:exactResult});}else finish({state:'error',error:'Не удалось запустить локальное ядро браузера. Попробуйте повторить проверку.'});};
     worker.postMessage({id, file:doc?null:file, doc, name:file.name, sourceFiles, mode:form.get('mode'), online:form.get('allow_external')==='1',useCorpus:form.get('local_corpus')==='1',useSemantic:form.get('local_semantic')==='1'});
-   })().catch(err=>finish({state:'error',error:String(err.message||err).slice(0,250)}));
+   })().catch(err=>{const message=/Invalid PDF|InvalidPDF|Missing PDF|Invalid XRef|FormatError/i.test(String(err?.name)+' '+String(err?.message))?'PDF повреждён или имеет неподдерживаемую структуру. Попробуйте сохранить его заново.':/PasswordException/i.test(String(err?.name))?'PDF защищён паролем. Сохраните незашифрованную копию.':String(err.message||err).slice(0,250);finish({state:'error',error:message});});
  }
  window.OrigentisBrowserApi=async (path,options={})=>{
   const method=options.method||'GET';
@@ -149,7 +158,7 @@
    if(active.size)return reply({error:'Дождитесь окончания текущей проверки или отмените её.'},409);
    if(jobs.size>=20){const oldest=[...jobs].find(([,x])=>x.state==='done'||x.state==='error');if(oldest)jobs.delete(oldest[0]);}
    const id=crypto.randomUUID().replace(/-/g,'');
-   jobs.set(id,{id,state:'queued',stage:'Файл получен в браузере'});run(id,options.body);
+   jobs.set(id,{id,state:'queued',step:0,stats:{},limitedSteps:[],startedAt:Date.now(),stage:'Файл получен в браузере'});run(id,options.body);
    return reply({id},202);
   }
   const key=path.match(/^\/api\/jobs\/([a-f0-9]{32})$/)?.[1];

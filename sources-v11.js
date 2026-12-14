@@ -11,7 +11,7 @@
   for(let n=0;n<attempts;n++){
    const ms=deadline?Math.min(8500,deadline-Date.now()):8500;
    if(ms<=0)throw new Error('Search deadline');
-   const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(ms)});
+   let response;try{response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(ms)});}catch(e){if(n+1<attempts&&(!deadline||deadline-Date.now()>500)){await sleep(330);continue;}throw e;}
    if(!response.ok){
     if(n===0&&attempts>1&&[502,503,504].includes(response.status)){await sleep(330);continue;}
     throw new Error('HTTP '+response.status);
@@ -40,7 +40,7 @@
  async function wiki(window,type,keywordFallback,deadline){
   const pull=async(terms)=>{
    const [domain,url]=wikiParams(window,type,terms);
-   const v=await json(url,950000,1,deadline);
+   const v=await json(url,950000,2,deadline);
    if(v.error)throw new Error('MediaWiki API '+String(v.error.code));
    return (v?.query?.pages||[]).flatMap(article=>{
      if(typeof article.extract!=='string'||article.extract.length<120||article.extract.length>280000||typeof article.fullurl!=='string')return [];
@@ -62,7 +62,7 @@
   if(deadline&&due>=deadline)throw new Error('Search deadline');
   lastNcbi=due;
   await sleep(Math.max(0,due-Date.now()));
-  return await readResponse('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'+path+'?'+new URLSearchParams({db:'pmc',tool:'origentis',...params}),1800000,1,deadline);
+  return await readResponse('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'+path+'?'+new URLSearchParams({db:'pmc',tool:'origentis',...params}),1800000,2,deadline);
  }
  async function pmc(window,deadline){
   const j=JSON.parse(await ncbi('esearch.fcgi',{term:'"'+window.query+'" AND open access[filter]',retmode:'json',retmax:2},deadline));
@@ -74,14 +74,14 @@
   // window.query was selected locally; reject operators and do not send extra text.
   if(!/^[\p{L}\p{N} ’'\-]{1,210}$/u.test(window.query)||window.query.split(/ +/).length>8)throw new Error('Invalid query window');
   const u=europeBase+'search?'+new URLSearchParams({query:'"'+window.query+'" AND OPEN_ACCESS:y',format:'json',pageSize:'3'}).toString().replace(/%[0-9A-F]{2}/g,x=>x.toLowerCase());
-  const j=await json(u,200000,1,deadline);
+  const j=await json(u,200000,2,deadline);
   if(!Array.isArray(j.resultList?.result))throw new Error('Invalid Europe PMC search');
   return j.resultList.result.map(x=>typeof x.pmcid==='string'&&/^PMC[1-9]\d{4,11}$/.test(x.pmcid)?x.pmcid.slice(3):null).filter(Boolean);
  }
  const pmcURL=id=>'https://pmc.ncbi.nlm.nih.gov/articles/PMC'+id+'/';
  async function rfc(num,deadline){
   const url='https://www.rfc-editor.org/rfc/rfc'+num+'.txt';
-  const text=await readResponse(url,750000,1,deadline);
+  const text=await readResponse(url,750000,2,deadline);
   if(!new RegExp('(?:RFC|Request for Comments:)\\s*'+num+'\\b','i').test(text.slice(0,8000)))throw new Error('Invalid RFC response');
   return {title:'RFC '+num,url,text,provider:labels.rfc};
  }
@@ -134,7 +134,7 @@
   const n=Math.min(a.length,count);
   return new Set(Array.from({length:n},(_,i)=>a[n===1?Math.floor(a.length/2):Math.round(i*(a.length-1)/(n-1))]));
  }
- async function discover(windows,online,mode,doc,parsePMC){
+ async function discover(windows,online,mode,doc,parsePMC,onProgress=()=>{}){
   const budget={quick:8,standard:21,deep:36}[mode], maxChars={quick:850000,standard:1800000,deep:3200000}[mode];
   const deadline=Date.now()+{quick:16000,standard:32000,deep:57000}[mode], searchDeadline=deadline-8500;
   const states=Object.fromEntries(Object.keys(labels).map(key=>[key,{name:labels[key],state:online?'not_applicable':'disabled',sources:0,queries:0,failed:0}]));
@@ -160,7 +160,8 @@
    }
    for(const n of citations)jobs.push(['rfc',n]);
   }
-  const collected=new Array(jobs.length);let next=0;
+  const collected=new Array(jobs.length);let next=0,finishedJobs=0;
+  onProgress({searchTasksDone:0,searchTasksTotal:jobs.length,fragmentsChecked:0});
   await Promise.all(Array.from({length:Math.min(5,jobs.length)},async ()=>{
    for(let n=next++;n<jobs.length;n=next++){
     const [type,i,keywords]=jobs[n];
@@ -173,6 +174,7 @@
      states[type].queries++;
      if(type!=='rfc')worked.add(i);
     }catch{states[type].failed++;}
+    finally{finishedJobs++;onProgress({searchTasksDone:finishedJobs,searchTasksTotal:jobs.length,fragmentsChecked:worked.size});}
    }
   }));
   const pools={wiki:[],library:[],pmc:[],europe:[],rfc:[]}, europeanIDs=[];

@@ -10,6 +10,7 @@ on:
       - 'server/**'
       - 'tests/v3-*'
       - 'tests/visual-interface.cjs'
+      - 'tests/process-*'
       - 'tests/registry-contract.mjs'
       - '.github/workflows/targeted.yml'
 permissions:
@@ -28,13 +29,13 @@ jobs:
           python-version: '3.12'
       - name: Syntax and policy
         run: |
-          for f in ui.js ai-style.js bibliography.js app.js report.js commercial.js registry-client.js progress.js analysis-worker.js; do node --check "$f"; done
+          for f in file-check.js check-history.js browser-api.js sources-v11.js ui.js ai-style.js bibliography.js app.js report.js commercial.js registry-client.js progress.js analysis-worker.js; do node --check "$f"; done
           node --check server/registry.mjs
           node tests/style-index.cjs
           node tests/bibliography.cjs
           node tests/score-policy.cjs
       - name: Live registry contract
-        if: ${{ !contains(github.event.head_commit.message, '[visual-only]') }}
+        if: ${{ !contains(github.event.head_commit.message, '[visual-only]') && !contains(github.event.head_commit.message, '[process-only]') }}
         run: node tests/registry-contract.mjs https://origentis-registry-v3.standoffclon104.workers.dev
       - name: Install targeted browser test dependencies
         if: always()
@@ -43,9 +44,13 @@ jobs:
           npm install --no-save playwright@1.51.1 jsqr@1.4.0
           npx playwright install --with-deps chromium
       - name: PDF, DOCX, QR, registration UI and responsive browser test
-        if: ${{ !contains(github.event.head_commit.message, '[visual-only]') }}
+        if: ${{ !contains(github.event.head_commit.message, '[visual-only]') && !contains(github.event.head_commit.message, '[process-only]') }}
         run: node tests/v3-browser.cjs
 
       - name: Visual interface and responsive smoke
-        if: always()
+        if: ${{ always() && !contains(github.event.head_commit.message, '[process-only]') }}
         run: node tests/visual-interface.cjs
+
+      - name: Document workflow targeted checks
+        if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[visual-only]') }}
+        run: node tests/process-browser.cjs

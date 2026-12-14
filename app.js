@@ -5,7 +5,8 @@
  const ext=/\.(?:pdf|docx|txt|odt|png|jpe?g|webp)$/i;
  const limit=20*1024*1024;
  const history=new Map();
- let file=null,busy=false,latest=null,activeCheck=null;
+ let file=null,busy=false,validating=false,selectionToken=0,latest=null,activeCheck=null;
+ const storage=window.OrigentisHistory;
  const stages={
    uploaded:'Файл загружен',queued:'Ожидание обработки',extracting:'Извлекаем текст из документа',extract:'Извлекаем текст из документа',
    preparing:'Готовим фрагменты по всему документу',prepare:'Готовим фрагменты по всему документу',
@@ -22,15 +23,16 @@
   const e=document.createElement(name);if(cls)e.className=cls;if(content!==undefined&&content!==null)e.textContent=String(content);return e;
  };
  function notice(s,error=false){const e=$('status');e.hidden=!s;e.textContent=s;e.classList.toggle('error',error);window.OrigentisProgress?.notice(s,error)}
- function fileSelect(f){
-  file=null;
-  if(f&&!ext.test(f.name)){notice('Выберите PDF, DOCX, TXT, ODT или изображение.',true);$('document').value='';}
-  else if(f&&(!f.size||f.size>limit)){notice('Файл пустой или больше 20 МиБ.',true);$('document').value='';}
-  else{file=f||null;notice('')}
-  $('selection').textContent=file?file.name+' · '+((file.size>=1048576)?val(file.size/1048576)+' МБ':val(Math.max(1,Math.round(file.size/1024)))+' КБ'):'';
-  $('run').disabled=!file||busy;
+ async function fileSelect(f){
+  if(busy)return;const token=++selectionToken;file=null;validating=!!f;
+  $('run').disabled=true;$('file-actions').hidden=true;$('selection').textContent=f?'Проверяем формат файла…':'';
+  if(!f){$('document').value='';notice('');return}
+  try{const format=await window.OrigentisFileCheck.validate(f);if(token!==selectionToken)return;file=f;notice('');$('selection').textContent=f.name+' · '+format+' · '+(f.size>=1048576?val(f.size/1048576)+' МБ':val(Math.max(1,Math.round(f.size/1024)))+' КБ');$('file-actions').hidden=false;}
+  catch(e){if(token!==selectionToken)return;$('document').value='';$('selection').textContent='';notice(e.message||'Не удалось прочитать файл.',true);}
+  finally{if(token===selectionToken){validating=false;$('run').disabled=!file||busy;}}
  }
  $('document').addEventListener('change',()=>fileSelect($('document').files[0]));
+ $('remove-file').addEventListener('click',()=>fileSelect(null));
  $('sources').addEventListener('change',()=>{
    const inputs=Array.from($('sources').files);
    if(inputs.length>5||inputs.some(x=>!/\.txt$/i.test(x.name)||!x.size||x.size>2*1024*1024)){$('sources').value='';notice('Можно добавить не более пяти непустых файлов TXT до 2 МБ каждый.',true);}
@@ -38,15 +40,15 @@
  });
  for(const n of ['dragenter','dragover'])$('drop').addEventListener(n,e=>{e.preventDefault();if(!busy)$('drop').classList.add('active')});
  $('drop').addEventListener('dragleave',e=>{if(!$('drop').contains(e.relatedTarget))$('drop').classList.remove('active')});
- $('drop').addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('active');if(!busy)fileSelect(e.dataTransfer?.files?.[0])});
+ $('drop').addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('active');if(!busy){$('document').value='';fileSelect(e.dataTransfer?.files?.[0])}});
  document.querySelectorAll('nav a').forEach(a=>a.addEventListener('click',()=>{document.querySelectorAll('nav a').forEach(x=>x.classList.toggle('active',x===a))}));
  function busyState(flag){
   busy=flag;
-  $('run').disabled=flag||!file;$('document').disabled=flag;$('sources').disabled=flag;$('mode').disabled=flag;$('external').disabled=flag;
+  $('run').disabled=flag||!file||validating;$('remove-file').disabled=flag;$('file-actions').classList.toggle('is-busy',flag);$('remember-checks').disabled=flag;$('clear-history').disabled=flag;$('document').disabled=flag;$('sources').disabled=flag;$('mode').disabled=flag;$('external').disabled=flag;
   $('check-form').setAttribute('aria-busy',String(flag));
   for(const id of ['scan-ocr','local-semantic','local-corpus'])$(id).disabled=flag;
   $('run').textContent=flag?'Проверяем…':'Начать проверку';
-  $('cancel').hidden=!flag;$('cancel').disabled=!flag;
+  $('cancel').hidden=!flag;$('cancel').disabled=!flag;$('scan-cancel').disabled=!flag;
  }
  function ensureURL(v){
   if(typeof v!=='string')return null;
@@ -79,10 +81,12 @@
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
  }
  function updateHistory(){
+  $('clear-history').hidden=!history.size;
+  if(!storage.save([...history.values()]))$('history-message').textContent='Не удалось сохранить историю: хранилище браузера недоступно.';
   const target=$('recent');target.replaceChildren();let all=[...history.values()].reverse();
-  if(!all.length){target.className='empty';target.textContent='В этом сеансе проверок пока нет.';return;}
+  if(!all.length){target.className='empty';target.textContent='Сохранённых проверок пока нет.';return;}
   target.className='history';
-  for(const r of all){const b=node('button','history-item');b.type='button';const l=node('span',null,r.name||'Документ');l.append(node('small',null,date(r.date)));b.append(l,node('span','badge',r.percent?pct(r.percent.original):'Без процента'));b.addEventListener('click',()=>{show(r);$('reports').scrollIntoView();});target.append(b);}
+  for(const r of all){const b=node('button','history-item');b.type='button';const l=node('span',null,r.name||'Документ');l.append(node('small',null,date(r.date)+(r.restored_summary?' · краткая сводка':'')));b.append(l,node('span','badge',r.percent?pct(r.percent.original):'Без процента'));b.addEventListener('click',()=>{show(r);$('reports').scrollIntoView();});target.append(b);}
  }
  function renderEvidence(target,list,weak=false){
   const items=Array.isArray(list)?list:[];
@@ -98,7 +102,7 @@
   const top=node('div','result-heading');const meta=node('div');
   meta.append(node('span','badge',status(r.status)),node('h3',null,r.name||'Документ'),node('small',null,'Отчёт '+(r.id||'—')+' · '+date(r.date)+' · версия '+(r.version||'—')));
   const actions=node('div','result-actions');const save=node('button','button primary','Скачать локальный PDF'),forget=node('button','button','Удалить результат');save.type=forget.type='button';
-  save.addEventListener('click',()=>download(r));
+  save.addEventListener('click',()=>{try{download(r);}catch{notice('Не удалось сформировать PDF. Результат сохранён; попробуйте скачать снова.',true);}});
   forget.addEventListener('click',async()=>{
    if(!r.id)return;
    forget.disabled=true;
@@ -107,8 +111,9 @@
    }catch(error){notice(error.message||'Не удалось удалить результат.',true);forget.disabled=false;}
   });
   actions.append(save,forget);top.append(meta,actions);panel.append(top);
-  window.OrigentisRegistry.addActions(r,actions,panel);
-  const extReport=node('button','button','Расширенный отчёт (HTML)');extReport.type='button';extReport.addEventListener('click',()=>window.OrigentisReport.downloadExtended(r));actions.append(extReport);
+  if(!r.restored_summary&&!r.match_failed)window.OrigentisRegistry.addActions(r,actions,panel);else if(r.restored_summary){save.hidden=true;panel.append(node('p','notes','Восстановлена только статистика. Для PDF и доказательств выполните новую проверку или откройте ранее скачанный файл. Эта сводка не регистрируется.'));}
+  if(r.match_failed){save.hidden=true;panel.append(node('p','notes','Сопоставление прервано. PDF недоступен для этого частичного результата; повторите проверку.'));}
+  const extReport=node('button','button','Расширенный отчёт (HTML)');extReport.type='button';extReport.addEventListener('click',()=>window.OrigentisReport.downloadExtended(r));if(!r.restored_summary&&!r.match_failed)actions.append(extReport);
   if(r.score){
    const scope=node('aside',r.score.state==='hidden'?'notes':'muted');
    scope.id='score-scope';
@@ -139,7 +144,7 @@
  else ai.append(node('p',null,as?.state==='insufficient'?'Недостаточно текста: нужно минимум 150 слов и 8 предложений.':'Анализ признаков ИИ недоступен.'));
  if(Number.isFinite(as?.index)){const meter=node('div','sample-meter');meter.setAttribute('role','meter');meter.setAttribute('aria-label','Индекс стилевого однообразия');meter.setAttribute('aria-valuemin','0');meter.setAttribute('aria-valuemax','100');meter.setAttribute('aria-valuenow',String(as.index));const fill=node('i');fill.style.width=as.index+'%';fill.style.background='#244d83';meter.append(fill);ai.append(meter);}
  ai.append(node('p','muted','Не является вероятностью генерации или доказательством авторства.'+(as?.incomplete?' Извлечена не вся работа.':'')));panel.append(ai);
- const share=node('a','report-share-link','Открыть незарегистрированную сводку');share.href=window.OrigentisShare.url(r);share.target='_blank';share.rel='noopener noreferrer';panel.append(share);
+ if(!r.restored_summary){const share=node('a','report-share-link','Открыть незарегистрированную сводку');share.href=window.OrigentisShare.url(r);share.target='_blank';share.rel='noopener noreferrer';panel.append(share);}
  panel.append(node('h4',null,'Информация о документе'));
   const grid=node('div','metrics');
   [['Страниц',r.pages],['Слов',r.words],['Символов с пробелами',r.chars_with_spaces],['Символов без пробелов',r.chars_without_spaces]].forEach(([l,v])=>{const div=node('div','metric');div.append(node('small',null,l),node('b',null,val(v)));grid.append(div);});
@@ -163,8 +168,8 @@
   }
   const groups=new Map();for(const m of r.matches||[]){const key=m.source_url||m.source_title||'Локальный источник';const old=groups.get(key)||{title:m.source_title||key,url:m.source_url,count:0,chars:0};old.count++;old.chars+=Number.isFinite(m.characters)?m.characters:0;groups.set(key,old);}
   if(groups.size){panel.append(node('h4',null,'Источники совпадений · '+groups.size));const ul=node('ul','bibliographic-list');for(const s of groups.values()){const li=node('li'),u=ensureURL(s.url);if(u){const a=node('a',null,s.title);a.href=u;a.target='_blank';a.rel='noopener noreferrer';li.append(a);}else li.append(node('strong',null,s.title));li.append(document.createTextNode(' · '+s.count+' фрагм. · '+val(s.chars)+' символов'));ul.append(li);}panel.append(ul);}
-  panel.append(node('h4',null,'Подтверждённые совпадения · '+val((r.matches||[]).length)));
-  if(r.matches?.length)renderEvidence(panel,r.matches);else panel.append(node('p','muted','Подтверждённых совпадений нет в обработанных материалах.'));
+  panel.append(node('h4',null,r.restored_summary?'Совпадения не сохранены в локальной сводке':r.match_failed?'Сопоставление не завершено':'Подтверждённые совпадения · '+val((r.matches||[]).length)));
+  if(r.matches?.length)renderEvidence(panel,r.matches);else if(!r.restored_summary&&!r.match_failed)panel.append(node('p','muted','Подтверждённых совпадений нет в обработанных материалах.'));
   if(r.suspicions?.length){panel.append(node('h4',null,'Требуют проверки · '+val(r.suspicions.length)),node('p','muted','Эти фрагменты не считаются подтверждёнными совпадениями и не меняют процент.'));renderEvidence(panel,r.suspicions,true);}
  }
  async function request(url,opts){
@@ -178,14 +183,15 @@
  }
  const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const removeCheck=id=>request('/api/jobs/'+encodeURIComponent(id),{method:'DELETE'});
- $('cancel').addEventListener('click',()=>{
+ function cancelCheck(){
   if(!activeCheck||activeCheck.cancelled)return;
   activeCheck.cancelled=true;$('cancel').disabled=true;
   if(activeCheck.id)activeCheck.deleting=removeCheck(activeCheck.id).catch(()=>{});
-  notice('Проверка отменена.');
- });
+  notice('Проверка отменена.');$('scan-cancel').disabled=true;
+ }
+ $('cancel').addEventListener('click',cancelCheck);$('scan-cancel').addEventListener('click',cancelCheck);
  $('check-form').addEventListener('submit',async e=>{
-  e.preventDefault();if(busy||!file)return;
+  e.preventDefault();if(busy||validating||!file)return;
   const data=new FormData();
   data.append('document',file,file.name);data.append('mode',$('mode').value);
   if($('external').checked)data.append('allow_external','1');
@@ -194,7 +200,7 @@
   if($('local-corpus').checked)data.append('local_corpus','1');
   for(const f of Array.from($('sources').files).slice(0,5))data.append('sources',f,f.name);
   latest=null;$('result').hidden=true;$('result').replaceChildren();$('empty-report').hidden=false;
-  busyState(true);window.OrigentisProgress?.start(file.name);notice('Читаем документ на устройстве…');
+  busyState(true);storage.markRunning(true);window.OrigentisProgress?.start(file.name);notice('Читаем документ на устройстве…');
   const current={id:null,cancelled:false,deleting:null};
   activeCheck=current;
   try{
@@ -207,20 +213,27 @@
     let job;
     try{job=await request('/api/jobs/'+encodeURIComponent(id));failures=0;}catch(err){if(current.cancelled)return;if(++failures>=3)throw err;notice('Связь прервалась. Уточняем статус…');await pause(failures*1000);continue;}
     if(current.cancelled)return;
-    if(job.state==='error')throw new Error(typeof job.error==='string'?job.error:'Документ не удалось обработать.');
+    if(job.state==='error'){window.OrigentisProgress?.update(job);throw new Error(typeof job.error==='string'?job.error:'Документ не удалось обработать.');}
     if(job.state==='done'){
      if(!job.result)throw new Error('Проверка не вернула результата.');
      const r={...job.result,id:job.result.id||id};
-     history.set(r.id,r);updateHistory();show(r);window.OrigentisProgress?.finish();notice(status(r.status)+'.');$('reports').scrollIntoView({block:'start'});return;
+     history.set(r.id,r);while(history.size>10){const oldest=history.keys().next().value;history.delete(oldest);await removeCheck(oldest).catch(()=>{});}updateHistory();window.OrigentisProgress?.finish(r,job);show(r);notice(status(r.status)+'.');$('reports').scrollIntoView({block:'start'});return;
     }
-    notice(stage(job.stage)+'…');await pause(950);
+    window.OrigentisProgress?.update(job);notice(stage(job.stage)+'…');await pause(600);
    }
    if(!current.cancelled){
     await removeCheck(id).catch(()=>{});
     throw new Error('Проверка заняла больше ожидаемого времени. Процент не рассчитан.');
    }
   }catch(err){
-   if(!current.cancelled)notice(err?.message||'Проверку завершить не удалось.',true);
-  }finally{await current.deleting;activeCheck=null;busyState(false);window.OrigentisProgress?.end();}
+   if(!current.cancelled){if(current.id&&!history.has(current.id))await removeCheck(current.id).catch(()=>{});notice(err?.message||'Проверку завершить не удалось.',true);}
+  }finally{await current.deleting;activeCheck=null;busyState(false);storage.markRunning(false);window.OrigentisProgress?.end();}
  });
+ $('remember-checks').checked=storage.enabled();
+ for(const r of storage.load())history.set(r.id,r);
+ updateHistory();
+ if(storage.interrupted()){const msg='Предыдущая проверка была прервана перезагрузкой. Выберите документ заново.';$('history-message').textContent=msg;notice(msg);}
+ $('remember-checks').addEventListener('change',()=>{if(!storage.setEnabled($('remember-checks').checked)){$('remember-checks').checked=false;notice('Браузер не разрешил сохранить историю.',true);}updateHistory();});
+ $('clear-history').addEventListener('click',async()=>{if(busy||!confirm('Очистить локальную историю и результаты? Зарегистрированные отчёты не будут отозваны.'))return;for(const id of history.keys())await removeCheck(id).catch(()=>{});history.clear();storage.clear();latest=null;$('result').hidden=true;$('result').replaceChildren();$('empty-report').hidden=false;updateHistory();$('history-message').textContent='Локальная история очищена.';});
+ window.addEventListener('beforeunload',e=>{if(busy){e.preventDefault();e.returnValue='';}});
 })();
