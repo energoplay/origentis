@@ -73,7 +73,7 @@
   return card;
  }
  function download(result){
-  let a=node('a');const blob=pdfFromCanvas(drawReport(result));const url=URL.createObjectURL(blob);
+  let a=node('a');const blob=pdfFromCanvas(window.OrigentisReport.drawBrief(result));const url=URL.createObjectURL(blob);
   a.href=url;
   a.download='Origentis — '+String(result.name||'Отчёт').replace(/\.[^.]{1,5}$/,'').replace(/[<>:"/\\|?*\x00-\x1F]/g,'-').slice(0,100)+'.pdf';
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
@@ -97,16 +97,18 @@
   const panel=node('article','result-panel');target.append(panel);
   const top=node('div','result-heading');const meta=node('div');
   meta.append(node('span','badge',status(r.status)),node('h3',null,r.name||'Документ'),node('small',null,'Отчёт '+(r.id||'—')+' · '+date(r.date)+' · версия '+(r.version||'—')));
-  const actions=node('div','result-actions');const save=node('button','button primary','Скачать PDF'),forget=node('button','button','Удалить результат');save.type=forget.type='button';
+  const actions=node('div','result-actions');const save=node('button','button primary','Скачать локальный PDF'),forget=node('button','button','Удалить результат');save.type=forget.type='button';
   save.addEventListener('click',()=>download(r));
   forget.addEventListener('click',async()=>{
    if(!r.id)return;
    forget.disabled=true;
    try{const response=await window.OrigentisBrowserApi('/api/jobs/'+encodeURIComponent(r.id),{method:'DELETE',cache:'no-store'});if(!response.ok&&response.status!==404)throw new Error('Не удалось удалить результат.');
-     history.delete(r.id);updateHistory();if(latest?.id===r.id){latest=null;target.hidden=true;target.replaceChildren();$('empty-report').hidden=false;}notice('Результат удалён. Уже скачанный PDF остаётся на устройстве.');
+     history.delete(r.id);updateHistory();if(latest?.id===r.id){latest=null;target.hidden=true;target.replaceChildren();$('empty-report').hidden=false;}notice('Локальный результат удалён. Зарегистрированный отчёт отзывается отдельно по ключу на странице проверки.');
    }catch(error){notice(error.message||'Не удалось удалить результат.',true);forget.disabled=false;}
   });
   actions.append(save,forget);top.append(meta,actions);panel.append(top);
+  window.OrigentisRegistry.addActions(r,actions,panel);
+  const extReport=node('button','button','Расширенный отчёт (HTML)');extReport.type='button';extReport.addEventListener('click',()=>window.OrigentisReport.downloadExtended(r));actions.append(extReport);
   if(r.score){
    const scope=node('aside',r.score.state==='hidden'?'notes':'muted');
    scope.id='score-scope';
@@ -126,13 +128,13 @@
   const repeatedShare=measured&&aStyle.sentences>0?100*aStyle.repeated/aStyle.sentences:null;
   for(const [label,value,detail] of [
    ['Антиплагиат',hasScore?pct(r.percent.borrowed):Number.isFinite(observed)?pct(observed):'Недостаточно данных',hasScore?'Заимствования в доступных источниках':Number.isFinite(observed)?'Доля подтверждённых совпадений без цитат в обработанном тексте. Общий процент не рассчитан.':'Нет пригодных источников или текста для расчёта.'],
-   ['Анализ ИИ',measured?'Признаки измерены':aStyle?.state==='insufficient'?'Недостаточно текста':'Нет данных',measured?'Повторяющиеся начала предложений: '+pct(repeatedShare)+'. Доля ИИ не установлена.':'Доля ИИ не установлена.']
+   ['Анализ ИИ',measured?val(aStyle.index)+' / 100':aStyle?.state==='insufficient'?'Недостаточно текста':'Нет данных',measured?'Индекс стилевого однообразия, не вероятность ИИ. Повторяющиеся начала: '+pct(repeatedShare)+'.':'Доля ИИ не установлена.']
   ]){const card=node('div','sample-metric');card.append(node('small',null,label),node('b',null,value),node('small',null,detail));summary.append(card);}panel.append(summary);
   const ai=node('section','ai-panel');ai.append(node('h4',null,'Признаки использования ИИ · экспериментальный анализ'));const as=r.ai_style;
- if(as?.state==='indicators')ai.append(node('p',null,'Предложений: '+val(as.sentences)+' · вариативность длины: '+val(as.variation)+' · повторные начала: '+val(as.repeated)+' · типовые выражения: '+val(as.templates)));
+ if(as?.state==='indicators')ai.append(node('p',null,'Предложений: '+val(as.sentences)+' · вариативность длины: '+val(as.variation)+' · повторные начала: '+val(as.repeated)+' · типовые выражения: '+val(as.templates)+' · лексическое разнообразие MATTR: '+val(as.mattr)+' · повтор триграмм: '+pct(as.trigram_repeat*100)));
  else ai.append(node('p',null,as?.state==='insufficient'?'Недостаточно текста: нужно минимум 150 слов и 8 предложений.':'Анализ признаков ИИ недоступен.'));
  ai.append(node('p','muted','Не является вероятностью генерации или доказательством авторства.'+(as?.incomplete?' Извлечена не вся работа.':'')));panel.append(ai);
- const share=node('a','report-share-link','Открыть сводку по QR-ссылке');share.href=window.OrigentisShare.url(r);share.target='_blank';share.rel='noopener noreferrer';panel.append(share);
+ const share=node('a','report-share-link','Открыть незарегистрированную сводку');share.href=window.OrigentisShare.url(r);share.target='_blank';share.rel='noopener noreferrer';panel.append(share);
  panel.append(node('h4',null,'Информация о документе'));
   const grid=node('div','metrics');
   [['Страниц',r.pages],['Слов',r.words],['Символов с пробелами',r.chars_with_spaces],['Символов без пробелов',r.chars_without_spaces]].forEach(([l,v])=>{const div=node('div','metric');div.append(node('small',null,l),node('b',null,val(v)));grid.append(div);});

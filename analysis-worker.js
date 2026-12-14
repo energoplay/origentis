@@ -22,8 +22,9 @@ self.onmessage=async({data})=>{
    try{return JSON.parse(py.runPython("with open('/document-buffer.bin','rb') as f: _buf=f.read()\njson.dumps(extract(file_name, _buf),ensure_ascii=False)"));}
    finally{py.FS.unlink('/document-buffer.bin');}
   }
-  stages('Подготовка текста и локальных источников');
+  stages('Извлекаем текст документа');
   const document=data.doc||await extractFile(data.file);
+  stages('Подготовка текста и локальных источников');
   if(document.text.length>600000)throw Error('Текст превысил лимит веб-версии; результат не рассчитан.');
   const local=[],warnings=[...(document.warnings||[])];
   for(const file of data.sourceFiles){
@@ -37,7 +38,7 @@ self.onmessage=async({data})=>{
   py.globals.set('check_text',document.text);py.globals.set('search_limit',limit);
   py.globals.set('blocks_json',JSON.stringify(document.blocks||[]));
   const fragments=data.online?JSON.parse(py.runPython("json.dumps(windows(check_text, search_limit, json.loads(blocks_json)),ensure_ascii=False)")):[];
-  if(data.online)stages('Ищем доступные полные тексты источников');
+  stages(data.online?'Ищем доступные полные тексты источников':'Подбираем доступные локальные источники');
   const parser=xml=>{
    py.globals.set('pmc_xml',xml);
    try{return JSON.parse(py.runPython("json.dumps(read_pmc(pmc_xml),ensure_ascii=False)"));}
@@ -61,7 +62,7 @@ self.onmessage=async({data})=>{
   coverage.full_texts=all.length;
   warnings.push(...coverage.warnings);
   warnings.push('Веб-версия: поиск ограничен указанными источниками; общего веб-индекса нет.');
-  stages('Сопоставляем текст и проверяем совпадения');
+  stages('Сопоставляем текст и проверяем совпадения · полных текстов: '+all.length+' · фрагментов поиска: '+coverage.windows_searched+' / '+coverage.windows_total);
   py.globals.set('tc_data',JSON.stringify({document,all,mode}));
   const r=JSON.parse(py.runPython(`
 x=json.loads(tc_data)
@@ -80,8 +81,9 @@ json.dumps(a,ensure_ascii=False)
   // separate measurement of confirmed unquoted matches among processed characters.
   const observed=Number.isFinite(r.eligible)&&r.eligible>0&&r.source_count>0&&Number.isFinite(r.counts?.borrowed)
     ? Math.round(10000*r.counts.borrowed/r.eligible)/100 : null;
+  stages('Анализируем стилевые признаки ИИ');
   const base={...r,observed_borrowed:observed,date:new Date().toISOString(),coverage,id:data.id,name:data.name,score,
-    ai_style:self.OrigentisAI.analyze(document.text,incomplete),version:'origentis-web-1.6',status:r.percent||incomplete?'completed_with_limits':'not_completed',
+    ai_style:self.OrigentisAI.analyze(document.text,incomplete),version:'origentis-web-3.0',status:r.percent||incomplete?'completed_with_limits':'not_completed',
     incomplete_document:incomplete,percent:score.state==='hidden'?null:r.percent,
     counts:score.state==='hidden'?{...r.counts,original:null}:r.counts,
     warnings:[...new Set([...warnings,...(r.warnings||[])])]};
@@ -104,6 +106,7 @@ json.dumps(a,ensure_ascii=False)
    base.suspicions=[...(base.suspicions||[]),...semantic.rows];
    if(semantic.state==='unavailable')base.warnings.push('Локальная смысловая модель не загрузилась или не уложилась в лимит. Показаны результаты текстового сопоставления.');
   }
+  stages('Подготовка данных отчёта');
   postMessage({state:'done',result:base});
  }catch(err){
   const msg=String(err.message||err);

@@ -98,5 +98,41 @@
  txt('1 / 1',915,1730,16,mute,700);
    return c;
  }
- window.OrigentisReport={pdfFromCanvas,drawReport,val,pct,date,labels,colors,status,providerStatus,semanticStatus};
+ function drawBrief(r){
+ const c=document.createElement('canvas');c.width=1240;c.height=1754;const g=c.getContext('2d'),navy='#142d50',muted='#4e6178',blue='#244d83';
+ function t(s,x,y,size=25,color=navy,weight=400){g.font=weight+' '+size+'px Arial, sans-serif';g.fillStyle=color;g.fillText(String(s??''),x,y);}
+ function fit(s,x,y,w,size=25,color=navy,weight=400){g.font=weight+' '+size+'px Arial, sans-serif';const chars=Array.from(String(s??''));if(g.measureText(chars.join('')).width>w){while(chars.length&&g.measureText(chars.join('')+'…').width>w)chars.pop();chars.push('…');}t(chars.join(''),x,y,size,color,weight);}
+ function wrap(s,x,y,w,size=24,max=4,color=muted){g.font='400 '+size+'px Arial, sans-serif';let line='',lines=[];for(const word of String(s??'').split(/\s+/)){if(line&&g.measureText(line+' '+word).width>w){lines.push(line);line=word}else line+=(line?' ':'')+word;}if(line)lines.push(line);lines.slice(0,max).forEach((l,i)=>fit(l+(i===max-1&&lines.length>max?'…':''),x,y+i*(size+9),w,size,color));}
+ function rect(x,y,w,h,fill='#f2f5f9'){g.fillStyle=fill;g.fillRect(x,y,w,h)}
+ const reg=!!r.registry_url,a=r.ai_style||{},cvr=r.coverage||{};
+ rect(0,0,c.width,c.height,'#fff');rect(0,0,1240,14,navy);
+ g.save();g.translate(73,51);g.scale(1.2,1.2);g.strokeStyle=navy;g.lineWidth=3.5;g.stroke(new Path2D('M17 7h24l-7 21H10m2-14h22l-6 18H5l5-16m5-6l-2 7m3 8h13m-16 7h11'));g.restore();
+ t('Origentis',140,92,42,navy,750);t('АНАЛИЗ ТЕКСТА',142,122,18,muted,700);
+ fit(reg?'РЕЕСТР · СВЕРКА SHA-256':'ЛОКАЛЬНЫЙ ОТЧЁТ · НЕ ЗАРЕГИСТРИРОВАН',650,87,520,20,blue,700);
+ rect(72,152,1096,2,'#dbe2eb');t('Отчёт о проверке документа',72,224,43,navy,750);
+ fit('№ '+(r.id||'—'),72,271,1096,24,muted);t(date(r.date),72,308,22,muted);wrap(r.name||'Документ',72,362,1096,32,2,navy);
+ t('ПОКАЗАТЕЛИ',72,468,20,blue,700);
+ const items=[['Без найденных совпадений',r.percent?pct(r.percent.original):'Не рассчитано'],['Заимствования',r.percent?pct(r.percent.borrowed):Number.isFinite(r.observed_borrowed)?pct(r.observed_borrowed)+'*':'Не рассчитано'],['Стилевое однообразие / 100',Number.isFinite(a.index)?val(a.index):'Не рассчитано']];
+ items.forEach(([label,value],i)=>{const x=72+i*370;rect(x,490,356,158);fit(label,x+15,529,326,20,muted,700);fit(value,x+15,607,326,43,navy,750)});
+ wrap('* При отсутствии общего процента показана доля подтверждённых совпадений без цитат только в обработанном тексте. Индекс однообразия — не вероятность ИИ и не доля машинного текста.',72,691,1096,21,3);
+ t('Сведения о документе',72,824,30,navy,700);
+ const stats=[['Страниц',r.pages],['Слов',r.words],['Символов с пробелами',r.chars_with_spaces],['Без пробелов',r.chars_without_spaces]];
+ stats.forEach(([label,value],i)=>{const x=72+(i%2)*555,y=855+Math.floor(i/2)*83;rect(x,y,541,72);fit(label,x+12,y+27,515,20,muted);fit(val(value),x+12,y+58,515,28,navy,750)});
+ t('Охват и ограничения',72,1063,30,navy,700);wrap('Полных текстов: '+val(r.source_count??cvr.full_texts)+' · Фрагменты внешнего поиска: '+val(cvr.windows_searched)+' / '+val(cvr.windows_total)+' · Подтверждённых совпадений: '+val((r.matches||[]).length),72,1107,1096,23,2);
+ wrap((r.score?.message||'Сравнение ограничено доступными источниками.')+(r.incomplete_document?' Документ прочитан не полностью.':''),72,1180,1096,23,3);
+ wrap('Анализ ИИ: '+(a.state==='indicators'?'лингвистические измерения, не доказательство авторства':a.state==='insufficient'?'недостаточно текста':'нет данных')+'. Версия: '+(r.version||'—'),72,1295,1096,23,2);
+ rect(72,1384,1096,2,'#dbe2eb');t('Проверка отчёта',72,1432,30,navy,750);
+ wrap(reg?'QR открывает запись реестра. Для сверки оригинала загрузите PDF на странице проверки. Метаданные переданы клиентом; сервер не удостоверяет выводы анализа.':'Отчёт не зарегистрирован. QR открывает неподписанную сводку, не подтверждение подлинности.',72,1480,820,22,3);
+ if(reg){g.font='400 18px Arial, sans-serif';let line='';const lines=[];for(const ch of r.registry_url){if(line&&g.measureText(line+ch).width>820){lines.push(line);line=ch}else line+=ch;}if(line)lines.push(line);lines.slice(0,2).forEach((l,i)=>t(l,72,1585+i*25,18,blue));}
+ try{window.OrigentisShare.draw(g,r,945,1412,218);}catch{t('QR недоступен',950,1635,18,muted);}
+ t('Origentis · информационный отчёт, не экспертное заключение',72,1705,19,muted);t('1 / 1',1105,1705,19,muted);return c;
+ }
+ function downloadExtended(r){
+ const esc=v=>String(v??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+ const link=m=>{try{const u=new URL(m.source_url);return ['http:','https:'].includes(u.protocol)?'<a href="'+esc(u.href)+'" rel="noopener noreferrer">'+esc(u.href)+'</a>':esc(m.source_title||'Локальный источник')}catch{return esc(m.source_title||'Локальный источник')}};
+ const rows=(list,title)=>'<h2>'+esc(title)+' ('+list.length+')</h2>'+list.map((m,i)=>'<article><h3>'+esc(i+1)+'. '+esc(m.source_title||'Источник')+'</h3><p>'+link(m)+' · Страница: '+esc(val(m.page))+' · Сходство: '+esc(pct(Number.isFinite(m.similarity)?100*m.similarity:null))+'</p><div><blockquote><b>Документ</b><br>'+esc(m.text||m.document_text)+'</blockquote><blockquote><b>Источник</b><br>'+esc(m.source_text||m.snippet)+'</blockquote></div></article>').join('');
+ const html='<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src \x27none\x27; style-src \x27unsafe-inline\x27"><title>Расширенный отчёт Origentis</title><style>body{font:16px Arial;color:#142d50;max-width:1000px;margin:36px auto;padding:16px}article{border-top:1px solid #ccd5e2;break-inside:avoid}article div{display:grid;grid-template-columns:1fr 1fr;gap:12px}blockquote{margin:0 0 16px;padding:12px;background:#f2f5f9;white-space:pre-wrap;overflow-wrap:anywhere}a{overflow-wrap:anywhere}@media(max-width:600px){article div{grid-template-columns:1fr}}</style><h1>Origentis — расширенный отчёт</h1><p>'+esc(r.name)+' · '+esc(r.id)+' · '+esc(date(r.date))+'</p><p>Смысловые кандидаты не являются подтверждёнными совпадениями. Этот файл не зарегистрирован в реестре; содержит фрагменты исходного текста. Для PDF используйте печать браузера.</p>'+rows(r.matches||[],'Подтверждённые совпадения')+rows(r.suspicions||[],'Кандидаты, требующие оценки')+'</html>';
+ const u=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='Origentis-расширенный-'+String(r.id||'report').replace(/[^a-zA-Z0-9_-]/g,'')+'.html';a.click();setTimeout(()=>URL.revokeObjectURL(u),4000);
+ }
+ window.OrigentisReport={pdfFromCanvas,drawReport,drawBrief,downloadExtended,val,pct,date,labels,colors,status,providerStatus,semanticStatus};
 })();

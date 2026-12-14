@@ -1,0 +1,9 @@
+import assert from 'node:assert/strict';import {randomBytes,createHash} from 'node:crypto';
+const base=process.argv[2];if(!base)throw Error('Usage: node tests/registry-contract.mjs https://YOUR_WORKER');
+const sha=x=>createHash('sha256').update(x).digest('hex'),id=randomBytes(16).toString('hex'),token=randomBytes(32).toString('hex'),pdf=Buffer.from('%PDF-1.4\nSYNTHETIC TEST BYTES ONLY\n'),pdfHash=sha(pdf);
+const meta={name:'SYNTHETIC CONTRACT TEST',date:new Date().toISOString(),version:'test',pages:1,words:3,chars:15,chars_no_spaces:13,sources:1,windows:1,windows_total:1,original:95,borrowed:5,observed:5,ai_index:null,ai_state:'insufficient',incomplete:false,scope:'Test only'};
+const call=(path,method='GET',body)=>fetch(base+path,{method,headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
+const body={id,metadata:meta,pdf_sha256:pdfHash,delete_sha256:sha(token)};
+assert.equal((await call('/health')).status,200);assert.equal((await call('/reports/'+id)).status,404);
+try {assert.equal((await call('/reports','POST',body)).status,201);const r=await call('/reports/'+id);assert.equal(r.status,200);const row=await r.json();assert.equal(row.pdf_sha256,pdfHash);assert.equal(row.metadata.name,meta.name);assert.equal(row.trust,'client-submitted');assert.ok(!('delete_sha256' in row));assert.notEqual(sha(Buffer.concat([pdf,Buffer.from('changed')])),row.pdf_sha256);assert.equal((await call('/reports','POST',{...body,metadata:{...meta,name:'modified'}})).status,409);assert.equal((await call('/reports/'+id,'DELETE',{token:'0'.repeat(64)})).status,404);}finally{assert.equal((await call('/reports/'+id,'DELETE',{token})).status,200);}
+assert.equal((await call('/reports/'+id)).status,410);console.log('Registry contract passed (synthetic record revoked).');
