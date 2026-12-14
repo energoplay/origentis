@@ -1,0 +1,43 @@
+name: Prepare pinned PDF assets
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pdf-assets.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  assets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch pinned redistributable assets
+        run: |
+          set -euo pipefail
+          mkdir -p vendor/pdf
+          temp=$(mktemp -d)
+          cd "$temp"
+          npm pack --ignore-scripts pdf-lib@1.17.1
+          npm pack --ignore-scripts @pdf-lib/fontkit@1.1.1
+          tar -xOf pdf-lib-1.17.1.tgz package/dist/pdf-lib.min.js > "$GITHUB_WORKSPACE/vendor/pdf/pdf-lib.min.js"
+          tar -xOf pdf-lib-1.17.1.tgz package/LICENSE.md > "$GITHUB_WORKSPACE/vendor/pdf/pdf-lib-LICENSE.md"
+          tar -xOf pdf-lib-fontkit-1.1.1.tgz package/dist/fontkit.umd.min.js > "$GITHUB_WORKSPACE/vendor/pdf/fontkit.umd.min.js"
+          tar -xOf pdf-lib-fontkit-1.1.1.tgz package/LICENSE > "$GITHUB_WORKSPACE/vendor/pdf/fontkit-LICENSE"
+          cd "$GITHUB_WORKSPACE"
+          base=https://raw.githubusercontent.com/notofonts/noto-fonts/ffebf8c1ee449e544955a7e813c54f9b73848eac
+          curl --fail --retry 2 -sSL "$base/hinted/ttf/NotoSans/NotoSans-Regular.ttf" -o vendor/pdf/NotoSans-Regular.ttf
+          curl --fail --retry 2 -sSL "$base/hinted/ttf/NotoSans/NotoSans-Bold.ttf" -o vendor/pdf/NotoSans-Bold.ttf
+          curl --fail --retry 2 -sSL "$base/LICENSE" -o vendor/pdf/NotoSans-LICENSE
+          (cd vendor/pdf && sha256sum *.js *.ttf > SHA256SUMS)
+      - name: Save dependencies to isolated branch
+        run: |
+          git config user.name "origentis-build"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git switch -c stage4-pdf-assets
+          git add vendor/pdf
+          git commit -m "Vendor pinned PDF renderer and OFL Noto Sans"
+          git push origin HEAD:refs/heads/stage4-pdf-assets
