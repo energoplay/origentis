@@ -32,7 +32,7 @@ _BIB_END = re.compile(r'^\s*(?:приложени[ея]|заключение|д�
 _NUMBERED_REF = re.compile(r'^\s*(?:\[(\d{1,4})\]|(\d{1,4})\s*[.)])\s*(.*)')
 _BIB_ENTRY = re.compile(r'^\s*(?:\[\d{1,4}\]|\d{1,4}\s*[.)])\s*')
 _DOI = re.compile(r'10\.\d{4,9}/[^\s<>"»]+', re.I)
-_HYPHEN_WRAP = re.compile(r'(?<=[^\W\d_])[-\u2010]\n[ \t]*(?=[a-zа-яёў])', re.I)
+_HYPHEN_WRAP = re.compile(r'(?<=[^\W\d_])[-\u2010]\n[ \t]*(?=[a-zа-яёўіўі])', re.I)
 _EXACT_LIMIT = 150_000
 _FUZZY_LIMIT = 20_000
 _GRAM = 7
@@ -43,6 +43,8 @@ _EN_END = re.compile(r'(?:ingly|edly|ing|ied|ed|es|s)$')
 
 
 def _norm(s):
+    if s.isascii() and '-\n' not in s:
+        return [(m.group().lower(),m.start(),m.end()) for m in _WORD.finditer(s)]
     out, offsets = [], []
     drops = {i for m in _HYPHEN_WRAP.finditer(s) for i in range(*m.span())}
     i = 0
@@ -328,7 +330,7 @@ def _suspect(text, blocks, sources, mode, found, maxitems, warn):
             if sum(_overlap((a,b),sp) for sp in spans[q:bisect_right(ends,b)+1]) >= (b-a)*0.82:
                 continue
             ws = [t[0] for t in _norm(match[0])]
-            if not 9 <= len(ws) <= 150 or _formula(ws):
+            if not 8 <= len(ws) <= 150 or _formula(ws):
                 continue
             norms=tuple(_stem(w) for w in ws)
             useful = _informative(norms)
@@ -336,6 +338,10 @@ def _suspect(text, blocks, sources, mode, found, maxitems, warn):
                 queries.append((a,b,page,norms,useful))
     if not queries:
         return []
+    max_queries=1600 if deep else 640
+    if len(queries)>max_queries:
+        queries=[queries[round(i*(len(queries)-1)/(max_queries-1))] for i in range(max_queries)]
+        warn.add('Изменённые фрагменты: равномерная выборка по документу; точные совпадения проверены отдельно.')
     best = {}
     budget = 60_000 if deep else 16_000
     def finish():
@@ -485,10 +491,15 @@ def analyze(doc, sources, *, mode='standard'):
             used=_union(i,j,used)
             matches.append({'start':i,'end':j,'page':page,'text':text[i:j],'source_start':c1,'source_end':d1,'source_text':src['text'][c1:d1],'source_title':title,'source_url':url,'provider':provider,'published':None if _dated(src.get('published'))=='9999-12-31' else src['published'],'detected_at':seen,'kind':kind,'match_type':'exact_normalized','similarity':1.0,'confidence':'confirmed_full_text','source_access':'full_text','evidence_document_start':a,'evidence_document_end':b,'evidence_source_start':c,'evidence_source_end':d,'characters':total,'document_share':round(100*total/eligible,4) if eligible else None})
     matches.sort(key=lambda m:(m['start'],m['end']))
-    suspects=_suspect(text, active, [mirrors[0] for mirrors in groups.values()], mode, matches, 225 if mode=='deep' else 100, warnings)
+    try:
+        suspects=_suspect(text, active, [mirrors[0] for mirrors in groups.values()], mode, matches, 225 if mode=='deep' else 100, warnings)
+    except (MemoryError, RuntimeError, ValueError):
+        suspects=[]
+        warnings.add('Проверка изменённых фрагментов прервана; точные совпадения сохранены.')
     if not groups:
         warnings.add('Нет пригодных полнотекстовых источников: итоговый процент не вычислен.')
     warnings.add('Самоцитирование не определялось: авторство источников не подтверждено.')
+    assert all(v>=0 for v in n.values()) and sum(n.values())==eligible, 'Invalid match partition'
     return {'counts':n,'percent':_take_percent(n,eligible) if groups else None,'eligible':eligible,
             'matches':matches,'suspicions':suspects,'warnings':sorted(warnings),
             'excluded_characters':units[-1]-eligible,'source_count':len(groups)}

@@ -23,15 +23,17 @@
    if(new Set(words.filter(x=>x.length>=4&&!stop.has(x))).size>=3)wanted.add(words.join(' '));
   }
   if(!wanted.size)return [];
-  const matches=[];
+  const matches=[], candidates=[], retrieval=self.OrigentisRetrieval, fuzzy=retrieval?.keys(text);
   for(const item of getItems(data)){
    const words=tokens(item.text), found=new Set();
    for(let i=0;i+8<=words.length;i++){
     const g=words.slice(i,i+8).join(' ');if(wanted.has(g))found.add(g);
    }
    if(found.size)matches.push({item,hits:found.size});
+   else if(fuzzy){const hits=retrieval.count(fuzzy,item.text);if(hits>=3)candidates.push({item,hits});}
   }
-  return matches.sort((a,b)=>b.hits-a.hits||(a.item.url<b.item.url?-1:a.item.url>b.item.url?1:0)).slice(0,({quick:3,standard:7,deep:12})[mode]||7).map(x=>x.item);
+  const order=(a,b)=>b.hits-a.hits||(a.item.url<b.item.url?-1:a.item.url>b.item.url?1:0), limit=({quick:3,standard:7,deep:12})[mode]||7;
+  return [...matches.sort(order),...candidates.sort(order).slice(0,mode==='deep'?3:2)].slice(0,limit).map(x=>x.item);
  }
  async function load(){
   const limit=1500000;

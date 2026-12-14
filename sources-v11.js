@@ -1,6 +1,6 @@
 'use strict';
 (() => {
- const labels={wiki:'Википедия',library:'Викитека',pmc:'PubMed Central',europe:'Europe PMC',rfc:'RFC Editor'};
+ const labels={wiki:'Википедия',library:'Викитека',pmc:'PubMed Central',europe:'Europe PMC',rfc:'RFC Editor',europeFull:'Europe PMC · полный текст XML'};
  const domains={wiki:'wikipedia.org',library:'wikisource.org'};
  const uiCorpus='Белорусские темы · локальный индекс';
  const stop=new Set('на по из и или для этот это такое также была были after that with from about house their гэты гэта гэтых яна яны сваё былі часам'.split(' '));
@@ -94,16 +94,17 @@
     const g=source.slice(i,i+8);
     if(new Set(g.filter(x=>x.length>=4&&!stop.has(x))).size>=3)grams.add(g.join(' '));
    }
-   const matches=[];
+   const matches=[],candidates=[],retrieval=self.OrigentisRetrieval,fuzzy=retrieval?.keys(text);
    for(const v of (corpus?.items||[]).slice(0,140)){
     if(typeof v.text!=='string'||typeof v.url!=='string'||v.text.length>125000)continue;
     let u;try{u=new URL(v.url);}catch{continue;}
     if(u.protocol!=='https:'||!/^(be|ru|en)\.wikipedia\.org$/.test(u.host))continue;
     const w=wordlist(v.text);let hits=0;
     for(let i=0;i+8<=w.length;i++) if(grams.has(w.slice(i,i+8).join(' ')))hits++;
-    if(hits)matches.push({v,hits});
+    if(hits)matches.push({v,hits});else if(fuzzy){const h=retrieval.count(fuzzy,v.text);if(h>=3)candidates.push({v,hits:h});}
    }
-   return matches.sort((a,b)=>b.hits-a.hits||(a.v.url<b.v.url?-1:1)).slice(0,limit).map(x=>x.v);
+   const order=(a,b)=>b.hits-a.hits||(a.v.url<b.v.url?-1:1);
+   return [...matches.sort(order),...candidates.sort(order).slice(0,2)].slice(0,limit).map(x=>x.v);
  }
  async function corpus(text,mode){
   try{
@@ -208,6 +209,21 @@
     if(uniqIDs.some(id=>ep.has(id)&&!available.has(pmcURL(id))))states.europe.failed++;
    }catch{states.pmc.failed++;if(uniqIDs.some(id=>ep.has(id)))states.europe.failed++;}
   }
+  // Independent official OA endpoint; only IDs already discovered, no extra document text.
+  const have=new Set([...pools.pmc,...pools.europe].map(x=>x.url));
+  const missing=uniqIDs.filter(id=>!have.has(pmcURL(id))).slice(0,mode==='deep'?3:2);
+  if(missing.length&&Date.now()<deadline){
+   await Promise.all(missing.map(async id=>{
+    try{
+     if(Date.now()>=deadline)throw Error('Search deadline');
+     const xml=await readResponse(europeBase+'PMC'+id+'/fullTextXML',1800000,1,deadline);
+     const found=parsePMC(xml);
+     const body=Array.isArray(found)?found.find(x=>x.url===pmcURL(id)):null;
+     if(!body)throw Error('No licensed body');
+     states.europeFull.queries++;pools.europe.push({...body,provider:labels.europeFull});
+    }catch{states.europeFull.failed++;}
+   }));
+  }
   let chars=0, excluded=0;
   const seen=new Set(), schedule=['rfc','europe','pmc','wiki','library'];
   while(sources.length<budget&&schedule.some(t=>pools[t].length)){
@@ -216,7 +232,7 @@
     do{x=pools[t].shift();}while(x&&seen.has(x.url));
     if(x&&sources.length<budget){
      seen.add(x.url);
-     if(chars+x.text.length<=maxChars){chars+=x.text.length;sources.push(x);states[t].sources++;}
+     if(chars+x.text.length<=maxChars){chars+=x.text.length;sources.push(x);if(x.provider===labels.europeFull)states.europeFull.sources++;else states[t].sources++;}
      else{excluded++;}
     }
    }

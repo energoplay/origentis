@@ -1,0 +1,37 @@
+"""Independent, bounded document diagnostics. Offsets refer to unmodified extracted text."""
+from collections import defaultdict
+import re
+from hashlib import sha256
+from tc_match import _norm, _formula
+
+def inspect(doc):
+    text=doc['text']
+    groups=defaultdict(list)
+    totals=defaultdict(int)
+    for m in re.finditer(r'[^\n\f.!?…]+(?:[.!?…]+|(?=\n|\f|$))',text):
+        tokens=_norm(m.group())
+        if not 10<=len(tokens)<=150:continue
+        words=tuple(t[0] for t in tokens)
+        if len(set(words))<7 or _formula(words):continue
+        key=sha256(' '.join(words).encode()).hexdigest()
+        a=m.start()+tokens[0][1];b=m.start()+tokens[-1][2]
+        totals[key]+=1
+        if len(groups[key])<30:groups[key].append((a,b))
+    repeats=[]
+    for key,spans in groups.items():
+        if len(spans)>1:
+            repeats.append({'id':key[:20],'occurrences':totals[key],'positions':[{'start':a,'end':b} for a,b in spans],'text':text[spans[0][0]:spans[0][1]],'type':'internal_exact'})
+    repeats.sort(key=lambda x:(-x['occurrences'],x['positions'][0]['start']))
+    pages=defaultdict(list)
+    for b in doc.get('blocks') or []:
+        if isinstance(b.get('page'),int):pages[b['page']].append(b)
+    edges=defaultdict(set)
+    if len(pages)>=3:
+        for page,blocks in pages.items():
+            b=sorted(blocks,key=lambda x:x['start'])
+            lines=text[b[0]['start']:b[-1]['end']].splitlines()
+            for side,line in [('top',lines[0] if lines else ''),('bottom',lines[-1] if lines else '')]:
+                key=' '.join(t[0] for t in _norm(line))
+                if 3<=len(key)<=120 and 1<=len(key.split())<=12:edges[(side,key)].add(page)
+    furniture=[{'edge':side,'pages':len(p),'text':s} for (side,s),p in edges.items() if len(p)>=3 and len(p)>=.6*len(pages)]
+    return {'internal_repeats':repeats[:100],'repeat_groups':len(repeats),'repeated_page_edges':furniture[:30]}

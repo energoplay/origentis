@@ -1,0 +1,11 @@
+const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');global.self=global;require('../retrieval.js');
+const text='Экспериментальная лаборатория исследовала механические характеристики композитных образцов при циклических нагрузках различной амплитуды. Измерения подтвердили устойчивую зависимость между остаточной деформацией и температурой окружающей среды.';
+const changed='Экспериментальные лаборатории исследовали механическую характеристику композитных образцов при регулярных циклических нагрузках разной амплитуды. Измерения также подтвердили устойчивую зависимость между остаточной деформацией и температурой окружающей среды.';
+const unrelated='Деревянная шкатулка с янтарными бусинами стояла около старинной печи.';
+assert.ok(OrigentisRetrieval.count(OrigentisRetrieval.keys(changed),text)>=3);
+assert.equal(OrigentisRetrieval.count(OrigentisRetrieval.keys(unrelated),text),0);
+const selfObj={OrigentisRetrieval};vm.runInNewContext(fs.readFileSync('sources-v11.js','utf8'),{self:selfObj,URL,URLSearchParams,AbortSignal,TextDecoder,setTimeout});
+const pool={items:[{title:'control',url:'https://ru.wikipedia.org/wiki/Test',text}]};
+const query='Экспериментальные лаборатории исследовали механические характеристики композитных образцов при регулярных циклических нагрузках различной амплитуды. Измерения также подтвердили устойчивую зависимость между остаточной деформацией и температурой окружающей среды.';
+assert.equal(selfObj.OrigentisSources.localRank(pool,query,3)[0].title,'control');
+console.log('PASS candidate retrieval; unrelated control rejected');

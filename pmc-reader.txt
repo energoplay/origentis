@@ -45,6 +45,7 @@ def read_pmc(raw):
                 if m.isdecimal() and day.isdecimal() and 1<=int(m)<=12 and 1<=int(day)<=31:
                     date+=f"-{int(m):02d}-{int(day):02d}"
                 break
-        out.append({"title":title,"url":f"https://pmc.ncbi.nlm.nih.gov/articles/PMC{pid}/",
+        doi=next((x.text for x in meta.findall('./article-id') if x.get('pub-id-type')=='doi'),None)
+        out.append({"title":title,"doi":doi,"url":f"https://pmc.ncbi.nlm.nih.gov/articles/PMC{pid}/",
                     "text":text,"provider":"PubMed Central","published":date})
     return out

@@ -11,8 +11,16 @@ function analyze(text,incomplete=false){
  const grams=new Set();let repeatedGrams=0;for(let i=0;i<tokens.length-2;i++){const k=tokens.slice(i,i+3).join(' ');if(grams.has(k))repeatedGrams++;else grams.add(k);}
  const window=50,counts=new Map();let total=0;for(let i=0;i<tokens.length;i++){const x=tokens[i];counts.set(x,(counts.get(x)||0)+1);if(i>=window){const y=tokens[i-window],v=counts.get(y)-1;if(v)counts.set(y,v);else counts.delete(y);}if(i>=window-1)total+=counts.size/window;}
  const mattr=total/(tokens.length-window+1),trigramRepeat=repeatedGrams/(tokens.length-2),regularity=1/(1+variation);
+ const frequencies=new Map();for(const t of tokens)frequencies.set(t,(frequencies.get(t)||0)+1);
+ let entropy=0;for(const c of frequencies.values()){const p=c/tokens.length;entropy-=p*Math.log2(p);}
+ const paragraphs=s.split(/\n\s*\n|\f/u).map(p=>p.match(/[\p{L}\p{N}]+/gu)||[]).filter(p=>p.length>=15);
+ const pm=paragraphs.length?paragraphs.reduce((a,p)=>a+p.length,0)/paragraphs.length:0;
+ const paragraphVariation=pm?Math.sqrt(paragraphs.reduce((a,p)=>a+(p.length-pm)**2,0)/paragraphs.length)/pm:null;
+ const windows=[];for(let i=0;i+150<=tokens.length;i+=150){const a=tokens.slice(i,i+150);windows.push(new Set(a).size/a.length);}
+ const lexicalShift=windows.length>=2?Math.max(...windows)-Math.min(...windows):null;
+ const templateDensity=templates*1000/tokens.length;
  const index=Math.round(10000*(repeated/n+regularity+trigramRepeat+1-mattr)/4)/100;
- return {state:'indicators',words:tokens.length,sentences:n,variation:Math.round(variation*100)/100,repeated,templates,mattr:Math.round(mattr*1000)/1000,trigram_repeat:Math.round(trigramRepeat*1000)/1000,index,incomplete,method:'style-index-1'};
+ return {state:'indicators',words:tokens.length,sentences:n,variation:Math.round(variation*100)/100,repeated,templates,mattr:Math.round(mattr*1000)/1000,trigram_repeat:Math.round(trigramRepeat*1000)/1000,index,incomplete,entropy:Math.round(entropy*100)/100,template_density:Math.round(templateDensity*100)/100,paragraph_variation:paragraphVariation===null?null:Math.round(paragraphVariation*100)/100,lexical_shift:lexicalShift===null?null:Math.round(lexicalShift*1000)/1000,paragraphs:paragraphs.length,method:'style-index-2'};
 }
 root.OrigentisAI={analyze};
 })(self);
