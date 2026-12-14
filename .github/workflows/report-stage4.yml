@@ -63,7 +63,13 @@ jobs:
         run: |
           git config user.name "origentis-build"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git switch -c stage4-examples-v2
+          # Preserve the previous examples as a parent without replacing
+          # files in this run's clean checkout or force-pushing the branch.
+          branch=stage4-examples-v2
+          if git ls-remote --exit-code origin "refs/heads/$branch"; then
+            git fetch --no-tags --depth=1 origin "refs/heads/$branch"
+            git merge -s ours --allow-unrelated-histories --no-commit FETCH_HEAD
+          fi
           git add examples/stage4
           git commit -m "Generated demonstration PDFs and actual browser screenshots"
           git push origin HEAD:refs/heads/stage4-examples-v2
