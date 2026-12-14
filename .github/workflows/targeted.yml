@@ -1,4 +1,4 @@
-name: Origentis 3.0 targeted checks
+name: Origentis targeted checks
 on:
   workflow_dispatch:
   push:
@@ -9,6 +9,7 @@ on:
       - '*.css'
       - 'server/**'
       - 'tests/v3-*'
+      - 'tests/visual-interface.cjs'
       - 'tests/registry-contract.mjs'
       - '.github/workflows/targeted.yml'
 permissions:
@@ -27,7 +28,7 @@ jobs:
           python-version: '3.12'
       - name: Syntax and policy
         run: |
-          for f in ai-style.js bibliography.js app.js report.js commercial.js registry-client.js progress.js analysis-worker.js; do node --check "$f"; done
+          for f in ui.js ai-style.js bibliography.js app.js report.js commercial.js registry-client.js progress.js analysis-worker.js; do node --check "$f"; done
           node --check server/registry.mjs
           node tests/style-index.cjs
           node tests/bibliography.cjs
@@ -43,3 +44,7 @@ jobs:
       - name: PDF, DOCX, QR, registration UI and responsive browser test
         if: always()
         run: node tests/v3-browser.cjs
+
+      - name: Visual interface and responsive smoke
+        if: always()
+        run: node tests/visual-interface.cjs

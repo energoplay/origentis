@@ -10,7 +10,7 @@ const server=spawn('python',['-m','http.server','8773','--bind','127.0.0.1'],{st
  const c=await b.newContext({viewport:{width:393,height:852},acceptDownloads:true});const errors=[];
  await c.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());
  const p=await c.newPage();p.on('pageerror',e=>errors.push(String(e)));let registered=null,registeredPdf=null;
- await p.goto(origin);await p.locator('#local-corpus').uncheck();
+ await p.goto(origin);await p.locator('.advanced > summary').click();await p.locator('#local-corpus').uncheck();
  await p.getByText('Свои источники и конфиденциальность',{exact:true}).click();
  await p.locator('#sources').setInputFiles(path.join(fixture,'source.txt'));
  for(const name of ['known.pdf','known.docx','original.docx']){
