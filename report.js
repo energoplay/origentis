@@ -47,6 +47,7 @@
    box(67,175,82,82,'#f3eeff','#f0e9ff');txt('▤',89,223,31,accent,700);txt('ФАЙЛ',84,246,14,accent,700);
    fit(r.name||'Документ',172,206,993,32,ink,750);fit('Статус: '+status(r.status)+'   ·   Версия алгоритма: '+(r.version||'—'),174,239,970,20,mute);
    txt('Результат проверки',67,306,30,ink,750);
+   if(!r.percent&&Number.isFinite(r.observed_borrowed))fit('Найденные совпадения без цитат: '+pct(r.observed_borrowed)+' (только обработанный текст)',67,335,1108,18,mute);
    const cx=218,cy=459,radius=116;
    g.lineWidth=20;g.strokeStyle='#eeeafa';g.beginPath();g.arc(cx,cy,radius,0,Math.PI*2);g.stroke();
    if(r.percent){
@@ -85,7 +86,7 @@
    txt('Признаки использования ИИ · экспериментальный анализ',67,1378,23,ink,740);
  const ai=r.ai_style;
  fit(ai?.state==='indicators'?'Предложений: '+val(ai.sentences)+' · вариативность: '+val(ai.variation)+' · повторные начала: '+val(ai.repeated)+' · типовые выражения: '+val(ai.templates):ai?.state==='insufficient'?'Недостаточно текста для анализа признаков ИИ.':'Анализ признаков ИИ не выполнен.',67,1406,1108,18,mute);
- fit('Доля ИИ не определена. Не является доказательством авторства.'+(ai?.incomplete?' Извлечена не вся работа.':''),67,1431,1108,17,mute);
+ fit((ai?.state==='indicators'&&ai.sentences>0?'Повторные начала: '+pct(100*ai.repeated/ai.sentences)+' · ':'')+'Доля ИИ не установлена.'+(ai?.incomplete?' Извлечена не вся работа.':''),67,1431,1108,17,mute);
  txt('Ограничения и примечания',67,1464,23,ink,740);
    const notes=[...(r.warnings||[]),...(coverage.warnings||[])].filter(x=>typeof x==='string'&&x.trim());
    if(coverage.semantic_state)notes.unshift('Смысловой и переводной анализ: '+semanticStatus(coverage.semantic_state)+'.');

@@ -120,7 +120,14 @@
    for(const k in labels){const i=node('i');i.style.width=Math.max(0,Math.min(100,Number(r.percent[k])||0))+'%';i.style.background=colors[k];bar.append(i);}
    panel.append(grid,bar);
   }else if(!r.score)panel.append(node('p','notes',r.incomplete_document?'Процент скрыт: не все страницы PDF прочитаны.':'Недостаточно данных для процента'));
-  const summary=node('div','sample-grid');for(const [label,value] of [['Заимствования',pct(r.percent?.borrowed)],['Доля ИИ','Не определена']]){const card=node('div','sample-metric');card.append(node('small',null,label),node('b',null,value));summary.append(card);}panel.append(summary);
+  const summary=node('div','sample-grid');
+  const observed=r.observed_borrowed, hasScore=Number.isFinite(r.percent?.borrowed);
+  const aStyle=r.ai_style, measured=aStyle?.state==='indicators';
+  const repeatedShare=measured&&aStyle.sentences>0?100*aStyle.repeated/aStyle.sentences:null;
+  for(const [label,value,detail] of [
+   ['Антиплагиат',hasScore?pct(r.percent.borrowed):Number.isFinite(observed)?pct(observed):'Недостаточно данных',hasScore?'Заимствования в доступных источниках':Number.isFinite(observed)?'Доля подтверждённых совпадений без цитат в обработанном тексте. Общий процент не рассчитан.':'Нет пригодных источников или текста для расчёта.'],
+   ['Анализ ИИ',measured?'Признаки измерены':aStyle?.state==='insufficient'?'Недостаточно текста':'Нет данных',measured?'Повторяющиеся начала предложений: '+pct(repeatedShare)+'. Доля ИИ не установлена.':'Доля ИИ не установлена.']
+  ]){const card=node('div','sample-metric');card.append(node('small',null,label),node('b',null,value),node('small',null,detail));summary.append(card);}panel.append(summary);
   const ai=node('section','ai-panel');ai.append(node('h4',null,'Признаки использования ИИ · экспериментальный анализ'));const as=r.ai_style;
  if(as?.state==='indicators')ai.append(node('p',null,'Предложений: '+val(as.sentences)+' · вариативность длины: '+val(as.variation)+' · повторные начала: '+val(as.repeated)+' · типовые выражения: '+val(as.templates)));
  else ai.append(node('p',null,as?.state==='insufficient'?'Недостаточно текста: нужно минимум 150 слов и 8 предложений.':'Анализ признаков ИИ недоступен.'));

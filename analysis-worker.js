@@ -76,8 +76,12 @@ json.dumps(a,ensure_ascii=False)
   if(incomplete)warnings.push('Процент для всего PDF не показан: не все страницы прочитаны. Подтверждённые совпадения из прочитанного текста сохранены.');
   const explicit=local.filter(x=>(x.text.match(/[\p{L}\p{N}]+/gu)||[]).length>=8).length;
   const score=self.OrigentisScorePolicy.evaluate({result:r,coverage,online:data.online,explicit,incomplete});
-  const base={...r,date:new Date().toISOString(),coverage,id:data.id,name:data.name,score,
-    ai_style:self.OrigentisAI.analyze(document.text,incomplete),version:'origentis-web-1.5',status:r.percent||incomplete?'completed_with_limits':'not_completed',
+  // The conservative overall score is unchanged. The observed share is a
+  // separate measurement of confirmed unquoted matches among processed characters.
+  const observed=Number.isFinite(r.eligible)&&r.eligible>0&&r.source_count>0&&Number.isFinite(r.counts?.borrowed)
+    ? Math.round(10000*r.counts.borrowed/r.eligible)/100 : null;
+  const base={...r,observed_borrowed:observed,date:new Date().toISOString(),coverage,id:data.id,name:data.name,score,
+    ai_style:self.OrigentisAI.analyze(document.text,incomplete),version:'origentis-web-1.6',status:r.percent||incomplete?'completed_with_limits':'not_completed',
     incomplete_document:incomplete,percent:score.state==='hidden'?null:r.percent,
     counts:score.state==='hidden'?{...r.counts,original:null}:r.counts,
     warnings:[...new Set([...warnings,...(r.warnings||[])])]};
