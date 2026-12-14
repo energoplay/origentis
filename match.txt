@@ -257,7 +257,12 @@ def _exact_source(q_parts, src, warn):
                 if z and z in _ENDPUNCT and st[d:d+1] == z:
                     b += 1
                     d += 1
-                if b-a < 40 or len({w for w in qs[x:u] if w not in _COMMON and len(w)>=4 and lex[w] <= 12 and lexdoc[w] <= doc_rare_max}) < 3:
+                distinct={w for w in qs[x:u] if w not in _COMMON and len(w)>=4 and lex[w] <= 12}
+                rare_in_document={w for w in distinct if lexdoc[w] <= doc_rare_max}
+                # Repetition inside the document is not a reason to ignore a long,
+                # distinctive verbatim passage backed by an actual full text.
+                strong_repeated=(u-x>=14 and len(distinct)>=5 and b-a>=85)
+                if b-a < 40 or (len(rare_in_document)<3 and not strong_repeated):
                     continue
                 if _formula(qs[x:u]):
                     continue

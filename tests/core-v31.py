@@ -23,6 +23,8 @@ def check(t,src=sources,**kw):
     return r
 negative="На чердаке стояла деревянная коробка. В ней лежали стеклянные бусины, медная пуговица и несколько пожелтевших открыток. Старый фонарь освещал покрытый пылью шкаф."
 assert not check(negative)['matches']
+boiler='В результате проведенного исследования были сделаны следующие выводы.'
+assert not check(boiler,[dict(title='generic',url='https://example.test/generic',text=boiler)])['matches']
 for s in sources:
     r=check(s['text']);assert r['counts']['borrowed']>0 and r['percent']['borrowed']>90
 r=check(S,[sources[0],dict(sources[0],url='https://example.test/mirror')])
@@ -51,5 +53,7 @@ assert len({x['query'] for x in wins})==len(wins)
 assert wins[0]['page']<=5 and wins[-1]['page']>=35,(wins[0],wins[-1])
 assert W._language('беларускія даследчыкі і навуковыя працы')=='be'
 start=time.perf_counter();long=check(doc,blocks=blocks);seconds=time.perf_counter()-start
-print('PASS core known RU/BE/EN, negative, altered/paraphrase, quote, repeats, source dedup, offsets, percent invariants')
+assert len({m['page'] for m in long['matches']})==40, 'Long repeated known passage must be detected on every page'
+assert long['counts']['borrowed']>0
+print('PASS core known RU/BE/EN, negative, altered/paraphrase, quote, repeats, source dedup, offsets, percent invariants, known matches on all 40 pages')
 print('CORE_BENCH '+json.dumps({'logical_pages':40,'words':len(doc.split()),'characters':len(doc),'sources':len(sources),'matches':len(long['matches']),'seconds':round(seconds,3),'windows':len(wins)}))
