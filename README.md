@@ -1,6 +1,6 @@
 # Origentis 3.0
 
-The existing browser-based analyzer is preserved. New: academic layout, report verification at verify.html, opt-in Cloudflare D1 registry, SHA-256 verification of exact downloaded bytes, local full text preview and extended HTML evidence, descriptive style index and DOI metadata lookup. Registry records are client-submitted, not independently authenticated analysis. See [server deployment and trust model](server/DEPLOY.md) and [methodology](info.html). No paid plan upgrade was requested. See tests/style-index.cjs and tests/registry-contract.mjs.
+The existing browser-based analyzer is preserved. New: academic layout, report verification at verify.html, opt-in Cloudflare D1 registry, SHA-256 verification of exact downloaded bytes, local full text preview and extended vector PDF evidence, descriptive style index and DOI metadata lookup. Registry records are client-submitted, not independently authenticated analysis. See [server deployment and trust model](server/DEPLOY.md) and [methodology](info.html). No paid plan upgrade was requested. See tests/style-index.cjs and tests/registry-contract.mjs.
 
 ## Historical documentation (versions 1.x)
 
@@ -54,3 +54,6 @@ Vendored [Pyodide 0.28.3](https://pyodide.org/en/0.28.3/usage/downloading-and-de
 - `node tests/europe-pmc.cjs` — отказ без согласия, объединение одинаковых PMCID, продолжение при HTTP 429.
 - `node tests/europe-live.cjs` — проверка живого маршрута на открытой научной статье; нужен доступ к Europe PMC и NCBI.
 - `PUBLIC_PMC_XML=/путь/к/открытому-JATS.xml CHROMIUM=/путь/к/chrome node tests/europe-browser.cjs` — мобильный браузер, доказательство из сохранённого публичного XML и PDF. Нужны Playwright, Python и Poppler; внешние ответы в браузерном тесте изолированы от сети, загруженного пользовательского текста в тестах нет. Контрольный XML: [PMC7602790 через NCBI](https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=7602790&retmode=xml).
+
+
+Stage 4: [analytical workspace and vector reports](REPORTS.md).

@@ -37,7 +37,8 @@ jobs:
         if: ${{ !contains(github.event.head_commit.message, '[samples-only]') }}
         run: node tests/v3-browser.cjs
       - name: Result interface, PDFs and sample creation
-        run: node tests/stage4-browser.cjs
+        run: |
+          if [[ "${{ contains(github.event.head_commit.message, '[layout-only]') }}" == 'true' ]]; then STAGE4_FOCUS=layout node tests/stage4-browser.cjs; else node tests/stage4-browser.cjs; fi
       - name: PDF preflight and rendered sample pages
         run: python tests/stage4-validate.py
       - name: Save examples and screenshots
@@ -62,7 +63,7 @@ jobs:
         run: |
           git config user.name "origentis-build"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git switch -c stage4-examples
+          git switch -c stage4-examples-v2
           git add examples/stage4
           git commit -m "Generated demonstration PDFs and actual browser screenshots"
-          git push origin HEAD:refs/heads/stage4-examples
+          git push origin HEAD:refs/heads/stage4-examples-v2
