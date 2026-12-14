@@ -73,7 +73,7 @@ async function build(r,kind){
    for(let x=M+5;x<R-4;x+=8)page.drawLine({start:{x,y:H-barY-8},end:{x:x+5,y:H-barY-1},color:col('#c7d0da'),thickness:.5});
   }
   let scope=D.scope(r);
-  if(!r.percent&&Number.isFinite(r.observed_borrowed))scope='Общий процент недоступен. Совпадения без цитат: '+pct(r.observed_borrowed)+' обработанного текста. '+scope.replace(/^Процент скрыт:\s*/,'');
+  if(!r.percent&&Number.isFinite(r.observed_borrowed))scope='Общий процент недоступен. Совпадения без цитат: '+pct(r.observed_borrowed)+' обработанного текста. '+scope.replace(/^Процент скрыт:\s*/, '').replace(/^./u,c=>c.toUpperCase());
   const scopeEnd=block(scope,M,barY+17,R-M,9.1,3,muted,false,12.6);
   const aiTop=scopeEnd+7;rule(aiTop);heading('02','Анализ признаков ИИ',aiTop+12);
   const aiText=D.aiValue(r),aiSize=Number.isFinite(a.index)?25:13;
@@ -86,16 +86,16 @@ async function build(r,kind){
   stats.forEach(([k,v],i)=>{const x=M+i*sw+(i?10:0);if(i)vline(x-10,srcTop+34,srcTop+66);t(k,x,srcTop+32,8.8,muted);t(v,x,srcTop+46,15,navy,true);});
   const info=['Самоцитирование не установлено.','Смысловые кандидаты не входят в проценты.',r.incomplete_document?'Документ прочитан не полностью.':'',!Number.isFinite(r.pages)?'Точное число страниц не определено.':''].filter(Boolean).join(' ');
   // The verification area is anchored to the bottom; use remaining space for actual sources.
-  const limitTop=660;
+  const limitTop=650;
   const sourceY=srcTop+72;
   const available=limitTop-sourceY-16;
   const capacity=Math.max(0,Math.min(4,Math.floor(available/24)));
-  const visible=group.slice(0,capacity),rowHeight=Math.min(36,available/Math.max(1,visible.length));
+  const visible=group.slice(0,capacity),rowHeight=Math.min(54,available/Math.max(1,visible.length));
   if(group.length){
-   visible.forEach((v,i)=>{const yy=sourceY+i*rowHeight;rule(yy-3);t(String(i+1).padStart(2,'0'),M,yy+2,8.5,muted);block(v.title,M+21,yy+1,R-M-96,9.4,rowHeight>=32?2:1,ink,false,11.8);right(val(v.count)+' фрагм.',yy+1,9,muted);if(v.url)link(v.url,M+21,yy,R-M-96,rowHeight-5);});
+   visible.forEach((v,i)=>{const yy=sourceY+i*rowHeight;rule(yy-3);t(String(i+1).padStart(2,'0'),M,yy+2,8.5,muted);const end=block(v.title,M+21,yy+1,R-M-96,9.6,rowHeight>=36?2:1,ink,false,12.1);if(rowHeight>=43)block(v.url?v.domain:v.provider,M+21,end+3,R-M-96,8.5,1,muted);right(val(v.count)+' фрагм.',yy+1,9,muted);if(v.url)link(v.url,M+21,yy,R-M-96,Math.min(rowHeight-5,end-yy+3));});
    if(group.length>visible.length)block('Ещё '+val(group.length-visible.length)+' ист. — в расширенном отчёте.',M,sourceY+visible.length*rowHeight+1,R-M,8.8,1,muted);
   }else block('Подтверждённых источников в доступных результатах нет.',M,sourceY,R-M,9.1,1,muted);
-  rule(limitTop);t('Примечания',M,limitTop+10,9,navy,true);block(info,M,limitTop+25,R-M,8.7,2,muted,false,11.5);
+  rule(limitTop);t('Примечания',M,limitTop+11,9,navy,true);block(info,M+96,limitTop+11,R-M-96,8.8,3,muted,false,11.5);
   rule(705-4);t(r.registry_url?'Сверка зарегистрированного файла':'Сведения об отчёте',M,713,10,navy,true);
   block(r.registry_url?'QR открывает запись реестра. SHA-256 подтверждает совпадение файла, но не достоверность выводов.':'QR открывает неподписанную сводку. Подлинность не подтверждается.',M,732,365,9.1,3,muted,false,12.5);
   const address=r.registry_url||(r.demonstration?'https://energoplay.github.io/origentis/':new URL('./',location.href).href.split('#')[0]);
