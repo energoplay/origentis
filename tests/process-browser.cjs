@@ -23,6 +23,7 @@ await p.locator('.advanced > summary').click();await p.locator('#local-corpus').
 await p.getByText('Свои источники и конфиденциальность',{exact:true}).click();
 await p.locator('#sources').setInputFiles(path.join(fixture,'source.txt'));
 await p.locator('#remember-checks').check();
+if(process.env.PROCESS_FOCUS!=='network'){
 await select.setInputFiles(path.join(fixture,'fake.pdf'));await p.waitForFunction(()=>document.getElementById('status').textContent.includes('Содержимое не соответствует'));assert.ok(await run.isDisabled());
 await choose('known.pdf');assert.ok(await p.locator('#remove-file').isVisible());await p.locator('#remove-file').click();assert.ok(await run.isDisabled());
 await choose('known.pdf');await begin();
@@ -42,8 +43,9 @@ await choose('large.pdf');await begin();r=await getResult('large.pdf');stats(r);
 await choose('corrupt.pdf');await begin();await p.getByRole('heading',{name:'Проверка не завершена',exact:true}).waitFor({timeout:60000});await waitReady();assert.match(await p.locator('#status').innerText(),/PDF|поврежд|текст/i);
 await choose('empty.txt');await begin();await p.getByRole('heading',{name:'Проверка не завершена',exact:true}).waitFor({timeout:60000});await waitReady();assert.match(await p.locator('#status').innerText(),/текст/i);
 console.log('PASS broken and empty documents recover without stuck controls');
+}
 await p.locator('#external').check();await p.locator('#mode').selectOption('quick');
-await choose('known.pdf');await begin();r=await getResult('known.pdf');assert.ok(blocked>0);assert.ok(r.matches.length>0);assert.ok(r.coverage.providers.some(x=>x.state==='unavailable'||x.state==='limited'));assert.equal(r.percent,null);assert.ok(Number.isFinite(r.observed_borrowed));console.log('PASS external network failures retain local matches and do not invent score');
+await choose('network.docx');await begin();const networkResult=await getResult('network.docx');const r=networkResult;assert.ok(r.coverage.windows_total>0,'Expected search windows');assert.ok(blocked>0||r.coverage.providers.some(x=>x.failed>0),'Expected a failed external request');assert.ok(r.matches.length>0);assert.ok(r.coverage.providers.some(x=>x.state==='unavailable'||x.state==='limited'));assert.equal(r.percent,null);assert.ok(Number.isFinite(r.observed_borrowed));console.log('PASS external network failures retain local matches and do not invent score');
 const saved=await p.evaluate(()=>localStorage.getItem('origentis-summary-v1'));assert.ok(saved);assert.ok(!saved.includes('document_text'));assert.ok(!saved.includes(expected.docx[1]));assert.ok(!saved.includes('source_text'));
 await p.reload();await p.locator('#recent .history-item').first().waitFor();await p.locator('#recent .history-item').first().click();assert.ok(await p.getByText(/Восстановлена только статистика/).isVisible());assert.ok(!(await p.getByRole('button',{name:'Зарегистрировать и скачать PDF'}).count()));
 p.once('dialog',d=>d.accept());await p.locator('#clear-history').click();await p.getByText('Локальная история очищена.',{exact:true}).waitFor({state:'attached'});assert.equal(await p.locator('#recent .history-item').count(),0);

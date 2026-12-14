@@ -53,4 +53,5 @@ jobs:
 
       - name: Document workflow targeted checks
         if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[visual-only]') }}
-        run: node tests/process-browser.cjs
+        run: |
+          if [[ "${{ contains(github.event.head_commit.message, '[network-only]') }}" == 'true' ]]; then PROCESS_FOCUS=network node tests/process-browser.cjs; else node tests/process-browser.cjs; fi

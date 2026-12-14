@@ -86,7 +86,7 @@ json.dumps(a,ensure_ascii=False)
   stages('Анализируем стилевые признаки ИИ',5,{matches:matchFailed?null:r.matches.length},matchFailed?4:undefined);
   let ai;try{ai=self.OrigentisAI.analyze(document.text,incomplete);}catch{ai={state:'unavailable',incomplete};warnings.push('Стилевой анализ не выполнен. Результаты сопоставления сохранены.');}
   stages('Рассчитываем итоговые показатели',6,{words:r.words},ai.state!=='indicators'?5:undefined);
-  const score=self.OrigentisScorePolicy.evaluate({result:r,coverage,online:data.online,explicit,incomplete});
+  const score=matchFailed?{state:'hidden',reason:'matching_failed',message:'Сопоставление прервано: общий процент не рассчитан.'}:self.OrigentisScorePolicy.evaluate({result:r,coverage,online:data.online,explicit,incomplete});
   // The conservative overall score is unchanged. The observed share is a
   // separate measurement of confirmed unquoted matches among processed characters.
   const observed=Number.isFinite(r.eligible)&&r.eligible>0&&r.source_count>0&&Number.isFinite(r.counts?.borrowed)
