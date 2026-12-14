@@ -21,7 +21,7 @@
  const node=(name, cls, content)=>{
   const e=document.createElement(name);if(cls)e.className=cls;if(content!==undefined&&content!==null)e.textContent=String(content);return e;
  };
- function notice(s,error=false){const e=$('status');e.hidden=!s;e.textContent=s;e.classList.toggle('error',error)}
+ function notice(s,error=false){const e=$('status');e.hidden=!s;e.textContent=s;e.classList.toggle('error',error);window.OrigentisProgress?.notice(s,error)}
  function fileSelect(f){
   file=null;
   if(f&&!ext.test(f.name)){notice('Выберите PDF, DOCX, TXT, ODT или изображение.',true);$('document').value='';}
@@ -120,6 +120,7 @@
    for(const k in labels){const i=node('i');i.style.width=Math.max(0,Math.min(100,Number(r.percent[k])||0))+'%';i.style.background=colors[k];bar.append(i);}
    panel.append(grid,bar);
   }else if(!r.score)panel.append(node('p','notes',r.incomplete_document?'Процент скрыт: не все страницы PDF прочитаны.':'Недостаточно данных для процента'));
+  const summary=node('div','sample-grid');for(const [label,value] of [['Заимствования',pct(r.percent?.borrowed)],['Доля ИИ','Не определена']]){const card=node('div','sample-metric');card.append(node('small',null,label),node('b',null,value));summary.append(card);}panel.append(summary);
   const ai=node('section','ai-panel');ai.append(node('h4',null,'Признаки использования ИИ · экспериментальный анализ'));const as=r.ai_style;
  if(as?.state==='indicators')ai.append(node('p',null,'Предложений: '+val(as.sentences)+' · вариативность длины: '+val(as.variation)+' · повторные начала: '+val(as.repeated)+' · типовые выражения: '+val(as.templates)));
  else ai.append(node('p',null,as?.state==='insufficient'?'Недостаточно текста: нужно минимум 150 слов и 8 предложений.':'Анализ признаков ИИ недоступен.'));
@@ -170,7 +171,7 @@
   if($('local-corpus').checked)data.append('local_corpus','1');
   for(const f of Array.from($('sources').files).slice(0,5))data.append('sources',f,f.name);
   latest=null;$('result').hidden=true;$('result').replaceChildren();$('empty-report').hidden=false;
-  busyState(true);notice('Читаем документ на устройстве…');
+  busyState(true);window.OrigentisProgress?.start(file.name);notice('Читаем документ на устройстве…');
   const current={id:null,cancelled:false,deleting:null};
   activeCheck=current;
   try{
@@ -187,7 +188,7 @@
     if(job.state==='done'){
      if(!job.result)throw new Error('Проверка не вернула результата.');
      const r={...job.result,id:job.result.id||id};
-     history.set(r.id,r);updateHistory();show(r);notice(status(r.status)+'.');$('reports').scrollIntoView({block:'start'});return;
+     history.set(r.id,r);updateHistory();show(r);window.OrigentisProgress?.finish();notice(status(r.status)+'.');$('reports').scrollIntoView({block:'start'});return;
     }
     notice(stage(job.stage)+'…');await pause(950);
    }
@@ -197,6 +198,6 @@
    }
   }catch(err){
    if(!current.cancelled)notice(err?.message||'Проверку завершить не удалось.',true);
-  }finally{await current.deleting;activeCheck=null;busyState(false);}
+  }finally{await current.deleting;activeCheck=null;busyState(false);window.OrigentisProgress?.end();}
  });
 })();

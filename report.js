@@ -85,7 +85,7 @@
    txt('Признаки использования ИИ · экспериментальный анализ',67,1378,23,ink,740);
  const ai=r.ai_style;
  fit(ai?.state==='indicators'?'Предложений: '+val(ai.sentences)+' · вариативность: '+val(ai.variation)+' · повторные начала: '+val(ai.repeated)+' · типовые выражения: '+val(ai.templates):ai?.state==='insufficient'?'Недостаточно текста для анализа признаков ИИ.':'Анализ признаков ИИ не выполнен.',67,1406,1108,18,mute);
- fit('Не является вероятностью генерации или доказательством авторства.'+(ai?.incomplete?' Извлечена не вся работа.':''),67,1431,1108,17,mute);
+ fit('Доля ИИ не определена. Не является доказательством авторства.'+(ai?.incomplete?' Извлечена не вся работа.':''),67,1431,1108,17,mute);
  txt('Ограничения и примечания',67,1464,23,ink,740);
    const notes=[...(r.warnings||[]),...(coverage.warnings||[])].filter(x=>typeof x==='string'&&x.trim());
    if(coverage.semantic_state)notes.unshift('Смысловой и переводной анализ: '+semanticStatus(coverage.semantic_state)+'.');
