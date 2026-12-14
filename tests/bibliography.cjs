@@ -1,0 +1,4 @@
+const assert=require('node:assert/strict');global.self=global;require('../bibliography.js');
+(async()=>{let calls=0;const f=async url=>{calls++;assert.ok(url.startsWith('https://api.crossref.org/works/'));return {ok:true,status:200,json:async()=>({message:{DOI:'10.1234/example',title:['Example'],published:{'date-parts':[[2020]]}}})};};
+const off=await OrigentisBibliography.lookup('DOI 10.1234/example',false,f);assert.equal(calls,0);assert.equal(off.state.state,'disabled');
+const on=await OrigentisBibliography.lookup('DOI 10.1234/example.',true,f);assert.equal(calls,1);assert.equal(on.state.sources,0);assert.equal(on.state.candidates,1);assert.equal(on.items[0].doi,'10.1234/example');console.log('PASS DOI metadata is separate from evidence');})().catch(e=>{console.error(e);process.exitCode=1;});

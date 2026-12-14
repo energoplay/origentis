@@ -1,3 +1,9 @@
+# Origentis 3.0
+
+The existing browser-based analyzer is preserved. New: academic layout, report verification at verify.html, opt-in Cloudflare D1 registry, SHA-256 verification of exact downloaded bytes, local full text preview and extended HTML evidence, descriptive style index and DOI metadata lookup. Registry records are client-submitted, not independently authenticated analysis. See [server deployment and trust model](server/DEPLOY.md) and [methodology](info.html). No paid plan upgrade was requested. See tests/style-index.cjs and tests/registry-contract.mjs.
+
+## Historical documentation (versions 1.x)
+
 # Origentis · Web
 Рабочая веб-сборка Origentis: оригинальный алгоритм сопоставления исполняется локально в WebAssembly, документы не загружаются к хостеру. Внешний поиск выключен по умолчанию и отправляет ограниченные фрагменты только с согласием. В отчёте показан фактический охват; без сопоставимого текста итоговый процент отсутствует. PDF, TXT, DOCX, ODT или изображение до 20 МиБ. Для широкого веб-поиска и опциональной модели перевода используйте отдельную версию Origentis для ПК. Эта версия не является официальным антиплагиатом.
 

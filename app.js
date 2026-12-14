@@ -121,6 +121,10 @@
    const bar=node('div','meter');bar.setAttribute('aria-hidden','true');
    for(const k in labels){const i=node('i');i.style.width=Math.max(0,Math.min(100,Number(r.percent[k])||0))+'%';i.style.background=colors[k];bar.append(i);}
    panel.append(grid,bar);
+   const legend=node('div','chart-legend'),detail=node('p','muted','Выберите категорию диаграммы для пояснения.');
+   const descriptions={original:'Доля символов без обнаруженных совпадений в доступном корпусе.',borrowed:'Подтверждённые нецитированные совпадения, без двойного подсчёта.',quoted:'Совпадения, распознанные как цитирование.',self:'Авторство и самоцитирование не подтверждались.'};
+   for(const k of Object.keys(labels)){const b=node('button','button',labels[k]);b.type='button';b.addEventListener('click',()=>{detail.textContent=descriptions[k]+' '+(k==='self'&&!r.counts?.self?'Не определено.':pct(r.percent[k]));legend.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));});b.setAttribute('aria-pressed','false');legend.append(b);}
+   panel.append(legend,detail);
   }else if(!r.score)panel.append(node('p','notes',r.incomplete_document?'Процент скрыт: не все страницы PDF прочитаны.':'Недостаточно данных для процента'));
   const summary=node('div','sample-grid');
   const observed=r.observed_borrowed, hasScore=Number.isFinite(r.percent?.borrowed);
@@ -133,6 +137,7 @@
   const ai=node('section','ai-panel');ai.append(node('h4',null,'Признаки использования ИИ · экспериментальный анализ'));const as=r.ai_style;
  if(as?.state==='indicators')ai.append(node('p',null,'Предложений: '+val(as.sentences)+' · вариативность длины: '+val(as.variation)+' · повторные начала: '+val(as.repeated)+' · типовые выражения: '+val(as.templates)+' · лексическое разнообразие MATTR: '+val(as.mattr)+' · повтор триграмм: '+pct(as.trigram_repeat*100)));
  else ai.append(node('p',null,as?.state==='insufficient'?'Недостаточно текста: нужно минимум 150 слов и 8 предложений.':'Анализ признаков ИИ недоступен.'));
+ if(Number.isFinite(as?.index)){const meter=node('div','sample-meter');meter.setAttribute('role','meter');meter.setAttribute('aria-label','Индекс стилевого однообразия');meter.setAttribute('aria-valuemin','0');meter.setAttribute('aria-valuemax','100');meter.setAttribute('aria-valuenow',String(as.index));const fill=node('i');fill.style.width=as.index+'%';fill.style.background='#244d83';meter.append(fill);ai.append(meter);}
  ai.append(node('p','muted','Не является вероятностью генерации или доказательством авторства.'+(as?.incomplete?' Извлечена не вся работа.':'')));panel.append(ai);
  const share=node('a','report-share-link','Открыть незарегистрированную сводку');share.href=window.OrigentisShare.url(r);share.target='_blank';share.rel='noopener noreferrer';panel.append(share);
  panel.append(node('h4',null,'Информация о документе'));
@@ -144,11 +149,20 @@
   if(coverage.sample_limit)panel.append(node('p','muted','Фрагментов с подходящими полными текстами: '+val(coverage.windows_relevant)+' из '+val(coverage.windows_total)+' · разных подходящих веб-текстов: '+val(coverage.web_distinct_relevant)+(Number.isFinite(coverage.pages_relevant)&&coverage.pages_selected?' · страниц с такими текстами: '+val(coverage.pages_relevant):'')));
   if(Number.isFinite(coverage.extracted_pages))panel.append(node('p','muted','Страницы с извлечённым текстом: '+val(coverage.extracted_pages)+' из '+val(r.pages)+(coverage.sample_limit?' · поиск по фразам: '+val(coverage.sampled_pages)+' из '+val(coverage.pages_selected)+' выбранных страниц':'')));
   const sources=node('div','sources');for(const p of coverage.providers||[]){sources.append(node('span',null,(p.name||p.label||p.id||p.provider||'Источник')+' — '+providerStatus(p.state??p.status)+(Number.isFinite(p.sources)?' · '+val(p.sources)+' текстов':'')+(Number.isFinite(p.candidates)?' · '+val(p.candidates)+' кандидатов':'')));}panel.append(sources);
+  if(coverage.bibliography?.length){panel.append(node('h4',null,'Библиографические записи Crossref'),node('p','muted','Метаданные DOI, не подтверждённые полнотекстовые совпадения.'));const list=node('ul','bibliographic-list');for(const m of coverage.bibliography){const li=node('li'),link=node('a',null,m.title+(m.year?' ('+m.year+')':''));const u=ensureURL(m.url);if(u){link.href=u;link.target='_blank';link.rel='noopener noreferrer';}li.append(link);list.append(li);}panel.append(list);}
   const sem=coverage.semantic_sampling;
   if(sem?.documents_checked&&sem?.sources_checked)panel.append(node('p','muted','Смысловая выборка: фрагментов документа '+val(sem.documents_checked)+' из '+val(sem.documents_total)+' · фрагментов источников '+val(sem.sources_checked)+' из '+val(sem.sources_total)));
   if(coverage.semantic_state)panel.append(node('p','muted','Смысловой и переводной анализ: '+semanticStatus(coverage.semantic_state)+(Number.isFinite(coverage.semantic_candidates)?' · кандидатов: '+val(coverage.semantic_candidates):'')));
   const warning=Array.from(new Set([...(r.warnings||[]),...(coverage.warnings||[])].filter(x=>typeof x==='string'&&x.trim())));
   if(warning.length){const notes=node('ul','notes');warning.forEach(w=>notes.append(node('li',null,w)));panel.append(notes);}
+  if(typeof r.document_text==='string'){
+   const d=node('details','document-preview');d.append(node('summary',null,'Просмотреть извлечённый текст с подсветкой'));const content=node('pre','document-text');d.append(content);panel.append(d);
+   let populated=false;d.addEventListener('toggle',()=>{if(!d.open||populated)return;populated=true;const chars=Array.from(r.document_text);let at=0;const matches=(r.matches||[]).filter(m=>Number.isSafeInteger(m.start)&&Number.isSafeInteger(m.end)&&m.start>=0&&m.end>m.start&&m.end<=chars.length).slice().sort((a,b)=>a.start-b.start);
+    for(const m of matches){if(m.end<=at)continue;const start=Math.max(at,m.start);if(start>at)content.append(document.createTextNode(chars.slice(at,start).join('')));const mark=node('mark',m.kind==='quoted'?'quote-match':'borrowed-match',chars.slice(start,m.end).join(''));mark.title=m.source_title||'Совпадение';content.append(mark);at=m.end;}if(at<chars.length)content.append(document.createTextNode(chars.slice(at).join('')));
+   });
+  }
+  const groups=new Map();for(const m of r.matches||[]){const key=m.source_url||m.source_title||'Локальный источник';const old=groups.get(key)||{title:m.source_title||key,url:m.source_url,count:0,chars:0};old.count++;old.chars+=Number.isFinite(m.characters)?m.characters:0;groups.set(key,old);}
+  if(groups.size){panel.append(node('h4',null,'Источники совпадений · '+groups.size));const ul=node('ul','bibliographic-list');for(const s of groups.values()){const li=node('li'),u=ensureURL(s.url);if(u){const a=node('a',null,s.title);a.href=u;a.target='_blank';a.rel='noopener noreferrer';li.append(a);}else li.append(node('strong',null,s.title));li.append(document.createTextNode(' · '+s.count+' фрагм. · '+val(s.chars)+' символов'));ul.append(li);}panel.append(ul);}
   panel.append(node('h4',null,'Подтверждённые совпадения · '+val((r.matches||[]).length)));
   if(r.matches?.length)renderEvidence(panel,r.matches);else panel.append(node('p','muted','Подтверждённых совпадений нет в обработанных материалах.'));
   if(r.suspicions?.length){panel.append(node('h4',null,'Требуют проверки · '+val(r.suspicions.length)),node('p','muted','Эти фрагменты не считаются подтверждёнными совпадениями и не меняют процент.'));renderEvidence(panel,r.suspicions,true);}

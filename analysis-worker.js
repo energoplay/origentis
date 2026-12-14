@@ -1,5 +1,5 @@
 'use strict';
-importScripts('./pyodide.js','./sources-v11.js','./academic-corpus.js','./score-policy.js','./ai-style.js');
+importScripts('./pyodide.js','./sources-v11.js','./academic-corpus.js','./score-policy.js','./ai-style.js','./bibliography.js');
 const readComponent = async path=>{
  const r=await fetch(path,{credentials:'same-origin'}); if(!r.ok)throw Error('Не удалось загрузить компоненты анализа.'); return r.text();
 };
@@ -38,7 +38,7 @@ self.onmessage=async({data})=>{
   py.globals.set('check_text',document.text);py.globals.set('search_limit',limit);
   py.globals.set('blocks_json',JSON.stringify(document.blocks||[]));
   const fragments=data.online?JSON.parse(py.runPython("json.dumps(windows(check_text, search_limit, json.loads(blocks_json)),ensure_ascii=False)")):[];
-  stages(data.online?'Ищем доступные полные тексты источников':'Подбираем доступные локальные источники');
+  stages(data.online?'Ищем доступные полные тексты источников':'Ищем доступные локальные источники');
   const parser=xml=>{
    py.globals.set('pmc_xml',xml);
    try{return JSON.parse(py.runPython("json.dumps(read_pmc(pmc_xml),ensure_ascii=False)"));}
@@ -46,8 +46,10 @@ self.onmessage=async({data})=>{
   };
   const corpusPromise=data.useCorpus?self.OrigentisSources.corpus(document.text,mode):Promise.resolve([[],{name:'Белорусские темы · локальный индекс',state:'disabled',sources:0}]);
   const academicPromise=data.useCorpus?self.OrigentisAcademic.corpus(document.text,mode):self.OrigentisAcademic.disabled();
-  const [[remote,coverage],[indexed,indexState],[academic,academicStates]]=await Promise.all([
-   self.OrigentisSources.discover(fragments,data.online,mode,document.text,parser),corpusPromise,academicPromise]);
+  const [[remote,coverage],[indexed,indexState],[academic,academicStates],bibliography]=await Promise.all([
+   self.OrigentisSources.discover(fragments,data.online,mode,document.text,parser),corpusPromise,academicPromise,self.OrigentisBibliography.lookup(document.text,data.online)]);
+  coverage.providers.push(bibliography.state);coverage.bibliography=bibliography.items;
+  if(bibliography.state.failed)coverage.warnings.push('Часть библиографических DOI Crossref недоступна; метаданные не влияют на процент.');
   coverage.providers.unshift(indexState,...academicStates);
   const pages=new Set(), sampled=new Set();
   for(const block of document.blocks||[])if(block.page!=null)pages.add(block.page);
@@ -82,7 +84,7 @@ json.dumps(a,ensure_ascii=False)
   const observed=Number.isFinite(r.eligible)&&r.eligible>0&&r.source_count>0&&Number.isFinite(r.counts?.borrowed)
     ? Math.round(10000*r.counts.borrowed/r.eligible)/100 : null;
   stages('Анализируем стилевые признаки ИИ');
-  const base={...r,observed_borrowed:observed,date:new Date().toISOString(),coverage,id:data.id,name:data.name,score,
+  const base={...r,document_text:document.text,observed_borrowed:observed,date:new Date().toISOString(),coverage,id:data.id,name:data.name,score,
     ai_style:self.OrigentisAI.analyze(document.text,incomplete),version:'origentis-web-3.0',status:r.percent||incomplete?'completed_with_limits':'not_completed',
     incomplete_document:incomplete,percent:score.state==='hidden'?null:r.percent,
     counts:score.state==='hidden'?{...r.counts,original:null}:r.counts,
