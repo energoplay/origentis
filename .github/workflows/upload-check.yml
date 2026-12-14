@@ -1,0 +1,32 @@
+name: Upload component checks
+on:
+  push:
+    branches: [main]
+    paths: ['index.html','app.js','ui.js','styles.css','tests/upload-browser.cjs','.github/workflows/upload-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static application syntax
+        run: |
+          node --check app.js
+          node --check ui.js
+          node --check tests/upload-browser.cjs
+      - name: Targeted browser dependencies
+        run: |
+          python -m pip install --disable-pip-version-check python-docx reportlab
+          npm install --no-save playwright@1.51.1
+          npx playwright install --with-deps chromium
+      - name: Upload workflow
+        run: node tests/upload-browser.cjs

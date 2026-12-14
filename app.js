@@ -23,16 +23,35 @@
   const e=document.createElement(name);if(cls)e.className=cls;if(content!==undefined&&content!==null)e.textContent=String(content);return e;
  };
  function notice(s,error=false){const e=$('status');e.hidden=!s;e.textContent=s;e.classList.toggle('error',error);window.OrigentisProgress?.notice(s,error)}
- async function fileSelect(f){
-  if(busy)return;const token=++selectionToken;file=null;validating=!!f;
-  $('run').disabled=true;$('file-actions').hidden=true;$('selection').textContent=f?'Проверяем формат файла…':'';
-  if(!f){$('document').value='';notice('');return}
-  try{const format=await window.OrigentisFileCheck.validate(f);if(token!==selectionToken)return;file=f;notice('');$('selection').textContent=f.name+' · '+format+' · '+(f.size>=1048576?val(f.size/1048576)+' МБ':val(Math.max(1,Math.round(f.size/1024)))+' КБ');$('file-actions').hidden=false;}
-  catch(e){if(token!==selectionToken)return;$('document').value='';$('selection').textContent='';notice(e.message||'Не удалось прочитать файл.',true);}
-  finally{if(token===selectionToken){validating=false;$('run').disabled=!file||busy;}}
+ let selectedFormat=null;
+ function renderSelection(){
+  const ready=!!file;
+  $('drop').classList.toggle('has-file',ready);$('drop').classList.toggle('is-validating',validating);
+  $('upload-empty').hidden=ready;$('file-card').hidden=!ready;$('file-validating').hidden=!validating;
+  $('file-name').textContent=ready?file.name:'';$('file-format').textContent=ready?selectedFormat:'';
+  const size=ready?(file.size>=1048576?val(file.size/1048576)+' МиБ':file.size>=1024?val(file.size/1024)+' КиБ':val(file.size)+' Б'):'';
+  $('file-size').textContent=ready?selectedFormat+' · '+size:'';
+  $('selection').textContent=validating?'Проверяем формат файла…':ready?file.name+' · '+selectedFormat+' · '+size:'';
+  $('run').disabled=busy||validating||!ready;$('remove-file').disabled=busy;$('replace-file').disabled=busy||validating;$('choose-file').disabled=busy||validating;
  }
- $('document').addEventListener('change',()=>fileSelect($('document').files[0]));
+ async function fileSelect(f){
+  if(busy)return;const token=++selectionToken;
+  if(!f){file=null;selectedFormat=null;validating=false;$('document').value='';notice('');renderSelection();$('choose-file').focus();return;}
+  validating=true;renderSelection();notice('');
+  try{const format=await window.OrigentisFileCheck.validate(f);if(token!==selectionToken)return;file=f;selectedFormat=format;}
+  catch(e){if(token!==selectionToken)return;notice((e.message||'Не удалось прочитать файл.')+(file?' Предыдущий файл сохранён.':''),true);}
+  finally{if(token===selectionToken){validating=false;renderSelection();}}
+ }
+ function chooseFile(){if(!busy&&!validating){$('document').value='';$('document').click();}}
+ $('choose-file').addEventListener('click',chooseFile);$('replace-file').addEventListener('click',chooseFile);
+ $('document').addEventListener('change',()=>{const f=$('document').files[0];if(f)fileSelect(f);});
  $('remove-file').addEventListener('click',()=>fileSelect(null));
+ function updateSettings(){
+  const mode={quick:'Быстрая',standard:'Стандартная',deep:'Глубокая'}[$('mode').value]||'Стандартная';
+  $('settings-summary').textContent=mode+' проверка';
+  $('upload-privacy-note').textContent=$('external').checked?'Разрешён поиск по коротким фрагментам в интернете.':'Локальная проверка. Внешний поиск — по согласию.';
+ }
+ $('mode').addEventListener('change',updateSettings);$('external').addEventListener('change',updateSettings);updateSettings();renderSelection();
  $('sources').addEventListener('change',()=>{
    const inputs=Array.from($('sources').files);
    if(inputs.length>5||inputs.some(x=>!/\.txt$/i.test(x.name)||!x.size||x.size>2*1024*1024)){$('sources').value='';notice('Можно добавить не более пяти непустых файлов TXT до 2 МБ каждый.',true);}
@@ -40,14 +59,14 @@
  });
  for(const n of ['dragenter','dragover'])$('drop').addEventListener(n,e=>{e.preventDefault();if(!busy)$('drop').classList.add('active')});
  $('drop').addEventListener('dragleave',e=>{if(!$('drop').contains(e.relatedTarget))$('drop').classList.remove('active')});
- $('drop').addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('active');if(!busy){$('document').value='';fileSelect(e.dataTransfer?.files?.[0])}});
+ $('drop').addEventListener('drop',e=>{e.preventDefault();$('drop').classList.remove('active');if(!busy){const files=e.dataTransfer?.files;if(files?.length!==1){notice('Перетащите один документ за раз.',true);return;}$('document').value='';fileSelect(files[0]);}});
  document.querySelectorAll('nav a').forEach(a=>a.addEventListener('click',()=>{document.querySelectorAll('nav a').forEach(x=>x.classList.toggle('active',x===a))}));
  function busyState(flag){
   busy=flag;
   $('run').disabled=flag||!file||validating;$('remove-file').disabled=flag;$('file-actions').classList.toggle('is-busy',flag);$('remember-checks').disabled=flag;$('clear-history').disabled=flag;$('document').disabled=flag;$('sources').disabled=flag;$('mode').disabled=flag;$('external').disabled=flag;
   $('check-form').setAttribute('aria-busy',String(flag));
   for(const id of ['scan-ocr','local-semantic','local-corpus'])$(id).disabled=flag;
-  $('run').textContent=flag?'Проверяем…':'Начать проверку';
+  $('run').textContent=flag?'Проверяем…':'Проверить документ';renderSelection();$('drop').classList.toggle('is-busy',flag);
   $('cancel').hidden=!flag;$('cancel').disabled=!flag;$('scan-cancel').disabled=!flag;
  }
  function ensureURL(v){

@@ -11,7 +11,7 @@ const screenshot=async(name)=>{const buf=await page.screenshot({type:'jpeg',qual
 await page.goto(origin);await page.locator('#check-form').waitFor();
 assert.equal(await page.locator('h1').innerText(),'Проверка текстов на заимствования и признаки использования ИИ');
 assert.ok(await page.locator('#run').isDisabled());
-assert.ok(await page.locator('#external').isVisible());assert.ok(!(await page.locator('#external').isChecked()));
+assert.ok(await page.locator('#external').isHidden());assert.ok(!(await page.locator('#external').isChecked()));
 for(const w of [320,360,393,768,1024,1180,1200,1440,1920]){
  await page.setViewportSize({width:w,height:w<600?844:900});
  await page.evaluate(()=>scrollTo(0,0));await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
