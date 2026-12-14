@@ -26,7 +26,8 @@ jobs:
           tar -xOf pdf-lib-1.17.1.tgz package/dist/pdf-lib.min.js > "$GITHUB_WORKSPACE/vendor/pdf/pdf-lib.min.js"
           tar -xOf pdf-lib-1.17.1.tgz package/LICENSE.md > "$GITHUB_WORKSPACE/vendor/pdf/pdf-lib-LICENSE.md"
           tar -xOf pdf-lib-fontkit-1.1.1.tgz package/dist/fontkit.umd.min.js > "$GITHUB_WORKSPACE/vendor/pdf/fontkit.umd.min.js"
-          tar -xOf pdf-lib-fontkit-1.1.1.tgz package/LICENSE.md > "$GITHUB_WORKSPACE/vendor/pdf/fontkit-LICENSE"
+          tar -xOf pdf-lib-fontkit-1.1.1.tgz package/README.md > "$GITHUB_WORKSPACE/vendor/pdf/fontkit-README.md"
+          curl --fail --retry 2 -sSL https://raw.githubusercontent.com/foliojs/fontkit/v1.8.1/LICENSE -o "$GITHUB_WORKSPACE/vendor/pdf/fontkit-LICENSE"
           cd "$GITHUB_WORKSPACE"
           base=https://raw.githubusercontent.com/notofonts/noto-fonts/ffebf8c1ee449e544955a7e813c54f9b73848eac
           curl --fail --retry 2 -sSL "$base/hinted/ttf/NotoSans/NotoSans-Regular.ttf" -o vendor/pdf/NotoSans-Regular.ttf
