@@ -14,7 +14,10 @@ assert.ok(await page.locator('#run').isDisabled());
 assert.ok(await page.locator('#external').isVisible());assert.ok(!(await page.locator('#external').isChecked()));
 for(const w of [320,360,393,768,1024,1180,1200,1440,1920]){
  await page.setViewportSize({width:w,height:w<600?844:900});
- const o=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,run:document.querySelector('#run').getBoundingClientRect().bottom,choose:document.querySelector('.file-button').getBoundingClientRect().bottom}));
+ await page.evaluate(()=>scrollTo(0,0));await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+ const o=await page.evaluate(()=>{const box=s=>{const e=document.querySelector(s),r=e.getBoundingClientRect(),c=getComputedStyle(e);return {w:Math.round(r.width),h:Math.round(r.height),y:Math.round(r.y),display:c.display,cols:c.gridTemplateColumns,font:c.fontSize}};return {width:innerWidth,scroll:document.documentElement.scrollWidth,run:document.querySelector('#run').getBoundingClientRect().bottom,choose:document.querySelector('.file-button').getBoundingClientRect().bottom,header:box('.site-header'),hero:box('.hero-layout'),intro:box('.hero-intro'),form:box('#check-form'),breakpoints:[matchMedia('(max-width:520px)').matches,matchMedia('(max-width:820px)').matches],overflow:[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+2&&getComputedStyle(e).display!=='none').slice(0,10).map(e=>[e.tagName,e.className?.baseVal??e.className,Math.round(e.getBoundingClientRect().right)])}});
+ console.log('VIEWPORT '+JSON.stringify(o));
+ if(o.scroll>o.width+1||w>=360&&o.run>(w<600?844:900)){await screenshot('mobile');}
  assert.ok(o.scroll<=o.width+1,'overflow home '+JSON.stringify(o));
  if(w>=360)assert.ok(o.run<=(w<600?844:900),'primary button below fold '+JSON.stringify(o));
 }
