@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   checks:
-    if: ${{ !contains(github.event.head_commit.message, '[examples-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[examples-only]') && !contains(github.event.head_commit.message, '[brief-only]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     steps:

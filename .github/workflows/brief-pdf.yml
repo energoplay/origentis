@@ -1,0 +1,59 @@
+name: Brief PDF refinement
+on:
+  push:
+    branches: [main]
+    paths: ['report.js','tests/brief-*','.github/workflows/brief-pdf.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Syntax and existing local assets
+        run: |
+          node --check report.js
+          node --check tests/brief-browser.cjs
+          (cd vendor/pdf && sha256sum -c SHA256SUMS)
+      - name: Browser and PDF dependencies
+        run: |
+          python -m pip install --disable-pip-version-check python-docx pymupdf Pillow
+          npm install --no-save playwright@1.51.1
+          npx playwright install chromium
+      - name: Three actual checks and PDF download
+        run: node tests/brief-browser.cjs
+      - name: Validate PDF geometry and render actual pages
+        run: python tests/brief-validate.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: origentis-brief-v2
+          path: examples/brief-v2/
+          if-no-files-found: warn
+  examples:
+    needs: checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: origentis-brief-v2
+          path: examples/brief-v2/
+      - name: Publish demonstration examples
+        run: |
+          git config user.name "origentis-build"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git switch -c brief-examples-v2
+          git add examples/brief-v2
+          git commit -m "Actual control reports, color and monochrome previews"
+          git push origin HEAD:refs/heads/brief-examples-v2
