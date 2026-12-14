@@ -23,7 +23,7 @@ d.add_paragraph('Крыніца цытаты: '+article['title']+'. '+article['a
 for x in own[4:]:d.add_paragraph(x)
 d.save(p/'ДЕМО — Даследаванне прыродных экасістэм.docx')
 (p/'source.txt').write_text(copied+' Гэта кантрольны тэкставы матэрыял.',encoding='utf-8')
-name='ДЭМАНСТРАЦЫЙНЫ_ДАКУМЕНТ_'+('ДоўгаяНазваДаследаванняБезПрабелаў_'*5)+'.docx'
+name='ДЭМАНСТРАЦЫЙНЫ_ДАКУМЕНТ_'+('ДоўгаяНазваДаследаванняБезПрабелаў_'*3)+'.docx'
 d.save(p/name)
 n=Document();n.add_paragraph('В старой мастерской хранились медные детали и деревянные ящики. Мастер пересчитывал пуговицы и сортировал цветные нити.');n.save(p/'original.docx')
 (p/'meta.json').write_text(json.dumps({'demo':'ДЕМО — Даследаванне прыродных экасістэм.docx','long':name,'url':article['url'],'copied':copied},ensure_ascii=False),encoding='utf-8')

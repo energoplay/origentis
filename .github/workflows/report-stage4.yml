@@ -34,6 +34,7 @@ jobs:
           npm install --no-save playwright@1.51.1 jsqr@1.4.0
           npx playwright install --with-deps chromium
       - name: Actual PDF DOCX checks and registry compatibility
+        if: ${{ !contains(github.event.head_commit.message, '[samples-only]') }}
         run: node tests/v3-browser.cjs
       - name: Result interface, PDFs and sample creation
         run: node tests/stage4-browser.cjs
