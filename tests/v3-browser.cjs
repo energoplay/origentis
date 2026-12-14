@@ -24,7 +24,7 @@ const server=spawn('python',['-m','http.server','8773','--bind','127.0.0.1'],{st
   if(name.endsWith('.pdf'))assert.equal(result.pages,1);
   if(name.startsWith('known'))assert.ok(result.matches.length>0,JSON.stringify(result.score));else assert.equal(result.matches.length,0);
   assert.equal(result.ai_style.state,'insufficient');
-  const dp=p.waitForEvent('download');await p.getByRole('button',{name:'Скачать локальный PDF',exact:true}).click();const d=await dp;const bytes=fs.readFileSync(await d.path());assert.equal(bytes.subarray(0,5).toString(),'%PDF-');assert.match(bytes.toString('latin1'),/\/Count 1/);
+  const dp=p.waitForEvent('download');await p.getByRole('button',{name:'Скачать PDF-отчёт',exact:true}).click();const d=await dp;const bytes=fs.readFileSync(await d.path());assert.equal(bytes.subarray(0,5).toString(),'%PDF-');assert.match(bytes.toString('latin1'),/\/Count 1/);
   if(name==='known.docx'){
    const api='https://origentis-registry-v3.standoffclon104.workers.dev';
    await c.route(api+'/**',async route=>{const req=route.request(),headers={'access-control-allow-origin':origin,'access-control-allow-methods':'GET, POST, DELETE, OPTIONS','access-control-allow-headers':'content-type'};
@@ -34,10 +34,9 @@ const server=spawn('python',['-m','http.server','8773','--bind','127.0.0.1'],{st
     return route.fulfill({status:404,headers,json:{error:'not_found'}});
    });
    await p.addScriptTag({path:require.resolve('jsqr')});
-   await p.evaluate(()=>{const original=HTMLCanvasElement.prototype.toDataURL;HTMLCanvasElement.prototype.toDataURL=function(...args){if(this.width===1240&&this.height===1754){const img=this.getContext('2d').getImageData(945,1412,218,218);window.lastReportQR=window.jsQR(img.data,img.width,img.height)?.data;}return original.apply(this,args);};});
    p.once('dialog',d=>d.accept());const pending=p.waitForEvent('download');await p.getByRole('button',{name:'Зарегистрировать и скачать PDF'}).click();const rd=await pending;registeredPdf=fs.readFileSync(await rd.path());
    assert.equal(createHash('sha256').update(registeredPdf).digest('hex'),registered.pdf_sha256);
-   assert.equal(await p.evaluate(()=>window.lastReportQR),origin+'/verify.html?id='+registered.id);
+   const decoded=await p.evaluate(async base64=>{const api=await import('./pdf.mjs');api.GlobalWorkerOptions.workerSrc=new URL('./pdf.worker.mjs',location.href).href;const pdf=await api.getDocument({data:Uint8Array.from(atob(base64),c=>c.charCodeAt(0)),isEvalSupported:false}).promise;try{const pg=await pdf.getPage(1),vp=pg.getViewport({scale:2.5}),canvas=document.createElement('canvas');canvas.width=Math.ceil(vp.width);canvas.height=Math.ceil(vp.height);const ctx=canvas.getContext('2d');await pg.render({canvasContext:ctx,viewport:vp}).promise;const img=ctx.getImageData(Math.floor((595.28-40-85)*2.5)-3,Math.floor(705*2.5)-3,219,219);return window.jsQR(img.data,img.width,img.height)?.data;}finally{await pdf.destroy();}},registeredPdf.toString('base64'));assert.equal(decoded,origin+'/verify.html?id='+registered.id);
   }
  }
  for(const w of [360,393,768,1280]){await p.setViewportSize({width:w,height:852});assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2),'main overflow '+w);}

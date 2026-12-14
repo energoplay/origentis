@@ -36,7 +36,7 @@ await p.setViewportSize({width:393,height:852});
 await p.locator('#scan-cancel').click();await p.getByRole('heading',{name:'Проверка отменена',exact:true}).waitFor();await waitReady();
 assert.match(await p.locator('#selection').innerText(),/known.pdf/);
 await begin();let r=await getResult('known.pdf');stats(r);assert.equal(r.pages,1);assert.ok(r.matches.length>0);assert.equal(await p.locator('#scan-track').getAttribute('aria-valuenow'),'8');
-const dp=p.waitForEvent('download');await p.getByRole('button',{name:'Скачать локальный PDF',exact:true}).click();const dl=await dp;assert.equal(fs.readFileSync(await dl.path()).subarray(0,5).toString(),'%PDF-');
+const dp=p.waitForEvent('download');await p.getByRole('button',{name:'Скачать PDF-отчёт',exact:true}).click();const dl=await dp;assert.equal(fs.readFileSync(await dl.path()).subarray(0,5).toString(),'%PDF-');
 console.log('PASS select, signature rejection, removal, double launch guard, cancellation, retry, PDF and download');
 await choose('mixed-note.docx');await begin();r=await getResult('mixed-note.docx');stats(r);assert.equal(r.pages,null);for(const line of expected.docx)assert.ok(r.document_text.includes(line),'DOCX missing '+line);assert.ok(r.matches.length>0);console.log('PASS DOCX Cyrillic, table, header, footer, footnote, counts, no false pagination');
 await choose('large.pdf');await begin();r=await getResult('large.pdf');stats(r);assert.equal(r.pages,30);for(const line of expected.large)assert.ok(r.document_text.includes(line),'PDF missing '+line);assert.match(await p.locator('#scan-stat-pages').innerText(),/30\s*\/\s*30/);console.log('PASS 30-page PDF, all known lines, exact page count and live stats');

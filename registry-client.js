@@ -20,15 +20,15 @@ async function register(r){
  if(cache.has(r.id)){const s=cache.get(r.id);download(s.blob,s.name);return s;}
  if(!confirm('Сохранить в реестре имя файла, дату, показатели и SHA-256 отчёта? Эти данные доступны любому, у кого есть номер или QR. Исходный текст и PDF не передаются.'))return null;
  const m=metadata(r),url=verifyURL(r.id),token=hex(crypto.getRandomValues(new Uint8Array(32)));
- const blob=window.OrigentisReport.pdfFromCanvas(window.OrigentisReport.drawBrief({...r,registry_url:url,name:m.name}));
+ const blob=await window.OrigentisReport.generate({...r,registry_url:url,name:m.name},'brief');
  const sha=await digest(await blob.arrayBuffer()),tokenHash=await digest(new TextEncoder().encode(token));
  await request('/reports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:r.id,metadata:m,pdf_sha256:sha,delete_sha256:tokenHash})});
- const name='Origentis — '+r.id+'.pdf',s={blob,name,url,token};cache.set(r.id,s);
+ const name=window.OrigentisReport.filename(r),s={blob,name,url,token};cache.set(r.id,s);
  try{localStorage.setItem('origentis-delete-'+r.id,token)}catch{}
  download(blob,name);return s;
 }
 function addActions(r,actions,panel){
- const btn=el('button','button primary','Зарегистрировать и скачать PDF'),notice=el('p','muted');btn.type='button';actions.prepend(btn);panel.append(notice);
+ const btn=el('button','button','Зарегистрировать и скачать PDF'),notice=el('p','muted');btn.type='button';actions.append(btn);panel.append(notice);
  btn.addEventListener('click',async()=>{btn.disabled=true;notice.textContent='Подготовка PDF и регистрация…';try{const s=await register(r);if(!s){notice.textContent='Регистрация отменена.';return;}notice.replaceChildren(el('strong',null,'Отчёт зарегистрирован. '));const l=el('a',null,'Проверить отчёт');l.href=s.url;l.target='_blank';l.rel='noopener';notice.append(l,document.createTextNode(' · '));const k=el('button','button','Скачать ключ отзыва');k.type='button';k.addEventListener('click',()=>download(new Blob(['Origentis — ключ отзыва\nНомер: '+r.id+'\nКлюч: '+s.token+'\nХраните конфиденциально.'],{type:'text/plain;charset=utf-8'}),'Origentis-delete-'+r.id+'.txt'));notice.append(k);btn.textContent='Скачать зарегистрированный PDF';}catch(e){notice.textContent=e.message||'Регистрация не выполнена. Можно скачать локальный PDF.';}finally{btn.disabled=false}});
 }
 const fmt=v=>v==null?'Не рассчитано':new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(v),pct=v=>v==null?'Не рассчитано':fmt(v)+'%';
