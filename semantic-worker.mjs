@@ -93,12 +93,24 @@ async function encoder(onStage){
  }finally{URL.revokeObjectURL(bundleURL);URL.revokeObjectURL(wasmURL);}
 }
 async function encode(extractor,segments,progress){
- const out=[];
- for(let i=0;i<segments.length;){
-  const b=segments.slice(i,i+inferenceBatchSize(segments,i,self.navigator));
-  // E5 model card recommends query: on both sides for symmetric similarity.
+ // Group similar sequence lengths to reduce padding. Restore evidence
+ // order before ranking, with one inference per distinct input string.
+ const out=new Array(segments.length),byText=new Map();
+ segments.forEach(({text},i)=>{
+  if(!byText.has(text))byText.set(text,{text,indices:[]});
+  byText.get(text).indices.push(i);
+ });
+ const sorted=[...byText.values()].sort((a,b)=>a.text.length-b.text.length);
+ for(let i=0;i<sorted.length;){
+  const b=sorted.slice(i,i+inferenceBatchSize(sorted,i,self.navigator));
   const v=await extractor(b.map(s=>'query: '+s.text),{pooling:'mean',normalize:true});
-  out.push(...v.tolist());i+=b.length;progress(b.length);
+  const width=v.dims[1];
+  b.forEach(({indices},j)=>{
+   const vector=v.data.subarray(j*width,(j+1)*width);
+   for(const idx of indices)out[idx]=vector;
+   progress(indices.length);
+  });
+  i+=b.length;
  }
  return out;
 }
@@ -119,7 +131,8 @@ self.onmessage=async({data})=>{
    }
   };
   progress(0);
-  const vectors={document:await encode(e,p.documents,progress),sources:await encode(e,p.sources,progress)};
+  const all=await encode(e,p.documents.concat(p.sources),progress);
+  const vectors={document:all.slice(0,p.documents.length),sources:all.slice(p.documents.length)};
   postMessage({state:p.documents.length<p.documentsTotal||p.sources.length<p.sourcesTotal?'limited':'active',sampling,rows:rankCandidates(p,vectors)});
  }catch(err){
   console.warn('Origentis semantic worker:',String(err.message||err).slice(0,200));

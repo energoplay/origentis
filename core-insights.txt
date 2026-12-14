@@ -2,19 +2,19 @@
 from collections import defaultdict
 import re
 from hashlib import sha256
-from tc_match import _norm, _formula
+from tc_match import _norm, _formula, _sentences
 
 def inspect(doc):
     text=doc['text']
     groups=defaultdict(list)
     totals=defaultdict(int)
-    for m in re.finditer(r'[^\n\f.!?…]+(?:[.!?…]+|(?=\n|\f|$))',text):
-        tokens=_norm(m.group())
+    for start,end in _sentences(text):
+        tokens=_norm(text[start:end])
         if not 10<=len(tokens)<=150:continue
         words=tuple(t[0] for t in tokens)
         if len(set(words))<7 or _formula(words):continue
         key=sha256(' '.join(words).encode()).hexdigest()
-        a=m.start()+tokens[0][1];b=m.start()+tokens[-1][2]
+        a=start+tokens[0][1];b=start+tokens[-1][2]
         totals[key]+=1
         if len(groups[key])<30:groups[key].append((a,b))
     repeats=[]
@@ -29,9 +29,15 @@ def inspect(doc):
     if len(pages)>=3:
         for page,blocks in pages.items():
             b=sorted(blocks,key=lambda x:x['start'])
-            lines=text[b[0]['start']:b[-1]['end']].splitlines()
+            lines=text[b[0]['start']:b[-1]['end']].strip().splitlines()
             for side,line in [('top',lines[0] if lines else ''),('bottom',lines[-1] if lines else '')]:
+                # Detect running titles even when numerals on either side change.
+                if len(line)>180:
+                    continue
                 key=' '.join(t[0] for t in _norm(line))
+                key=re.sub(r'^\d{1,5} | \d{1,5}$','',key)
+                if key.isdecimal():
+                    continue
                 if 3<=len(key)<=120 and 1<=len(key.split())<=12:edges[(side,key)].add(page)
     furniture=[{'edge':side,'pages':len(p),'text':s} for (side,s),p in edges.items() if len(p)>=3 and len(p)>=.6*len(pages)]
     return {'internal_repeats':repeats[:100],'repeat_groups':len(repeats),'repeated_page_edges':furniture[:30]}

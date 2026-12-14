@@ -37,6 +37,11 @@ for k in ('original','borrowed','quoted'):
     assert norm(str(r['percent'][k]).rstrip('0').rstrip('.') if isinstance(r['percent'][k],float) else str(r['percent'][k])) in norm(text)
 assert str(r['ai_style']['index']) in norm(text)
 exttext=' '.join(p.get_text() for p in ext)
+detector=r['ai_style'].get('detector')
+if detector:
+    assert norm(detector['status']) in norm(text)
+    assert norm(detector['status']) in norm(exttext)
+    assert norm(detector['detail']) in norm(exttext)
 assert 'крыніца' in exttext.casefold() or 'Крыніца' in exttext or 'экасістэмы' in exttext
 assert any(l.get('uri','').startswith('https://doklady.bsuir.by/') for p in ext for l in p.get_links()),'No clickable confirmed source'
 for name in ['actual','long','negative','large','partial']:

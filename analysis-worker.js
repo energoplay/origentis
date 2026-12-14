@@ -81,14 +81,24 @@ a.update(pages=d.get('pages'),words=len(re.findall(r"[^\\W_]+(?:[-’'][^\\W_]+)
 json.dumps(a,ensure_ascii=False)
 `));}catch{matchFailed=true;const chars=Array.from(text);r={pages:document.pages??null,words:(text.match(/[\p{L}\p{N}]+(?:[-’'][\p{L}\p{N}]+)*/gu)||[]).length,chars_with_spaces:chars.length,chars_without_spaces:chars.filter(c=>! /\s/u.test(c)).length,percent:null,counts:{original:null,borrowed:null,quoted:null,self:null},eligible:null,source_count:null,matches:[],suspicions:[],warnings:['Сопоставление прервано: данные о совпадениях отсутствуют.']};}
   timings.match_ms=Math.round(performance.now()-matchStart);
-  let diagnostics={};try{diagnostics=JSON.parse(py.runPython('from tc_insights import inspect\njson.dumps(inspect(json.loads(tc_data)["document"]),ensure_ascii=False)'));}catch{warnings.push('Диагностика внутренних повторов недоступна; основные результаты сохранены.');}
-  py.globals.delete('tc_data');
+  let diagnostics={};try{diagnostics=JSON.parse(py.runPython('from tc_insights import inspect\njson.dumps(inspect(d),ensure_ascii=False)'));}catch{warnings.push('Диагностика внутренних повторов недоступна; основные результаты сохранены.');}
+  for(const key of ['tc_data','x','d','t','a','check_text','blocks_json'])py.globals.delete(key);
   coverage.semantic_state=data.useSemantic?'not_run':'disabled';
   const incomplete=Boolean(document.unreadable_pages?.length);
   if(incomplete)warnings.push('Процент для всего PDF не показан: не все страницы прочитаны. Подтверждённые совпадения из прочитанного текста сохранены.');
   const explicit=local.filter(x=>(x.text.match(/[\p{L}\p{N}]+/gu)||[]).length>=8).length;
   stages('Анализируем стилевые признаки ИИ',5,{matches:matchFailed?null:r.matches.length},matchFailed?4:undefined);
+  const styleStart=performance.now();
   let ai;try{ai=self.OrigentisAI.analyze(document.text,incomplete);}catch{ai={state:'unavailable',incomplete};warnings.push('Стилевой анализ не выполнен. Результаты сопоставления сохранены.');}
+  try{
+   importScripts('./ai-model.js');
+   ai.detector=self.OrigentisModel.analyze(text);
+  }catch{
+   ai.detector={status:'Результат неопределён',detail:'Локальный классификатор недоступен.',regions:[]};
+   warnings.push('Не удалось выполнить классификацию текста.');
+  }
+  if(incomplete)ai.detector.detail='Только прочитанные страницы. '+ai.detector.detail;
+  timings.style_ms=Math.round(performance.now()-styleStart);
   stages('Рассчитываем итоговые показатели',6,{words:r.words},ai.state!=='indicators'?5:undefined);
   const score=matchFailed?{state:'hidden',reason:'matching_failed',message:'Сопоставление прервано: общий процент не рассчитан.'}:self.OrigentisScorePolicy.evaluate({result:r,coverage,online:data.online,explicit,incomplete});
   // The conservative overall score is unchanged. The observed share is a
@@ -96,7 +106,7 @@ json.dumps(a,ensure_ascii=False)
   const observed=Number.isFinite(r.eligible)&&r.eligible>0&&r.source_count>0&&Number.isFinite(r.counts?.borrowed)
     ? Math.round(10000*r.counts.borrowed/r.eligible)/100 : null;
   const base={...r,...diagnostics,timings,document_text:document.text,observed_borrowed:observed,date:new Date().toISOString(),coverage,id:data.id,name:data.name,score,
-    ai_style:ai,match_failed:matchFailed,version:'origentis-web-3.1',status:r.percent||incomplete||ai.state==='indicators'?'completed_with_limits':'not_completed',
+    ai_style:ai,match_failed:matchFailed,version:'origentis-web-4.0',status:r.percent||incomplete||ai.state==='indicators'?'completed_with_limits':'not_completed',
     incomplete_document:incomplete,percent:score.state==='hidden'?null:r.percent,
     counts:score.state==='hidden'?{...r.counts,original:null}:r.counts,
     warnings:[...new Set([...warnings,...(r.warnings||[])])]};

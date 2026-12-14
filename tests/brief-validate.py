@@ -23,6 +23,9 @@ for name in ['ordinary','many-sources','partial']:
     else:
         assert 'Общий процент недоступен' in text
         assert n(r['observed_borrowed'])+'%' in norm(text)
+    detector=r['ai_style'].get('detector')
+    if detector:
+        assert norm(detector['status']) in norm(text)
     if r['ai_style'].get('index') is not None:
         assert n(r['ai_style']['index'])+'/100' in norm(text)
     words=p.get_text('words')

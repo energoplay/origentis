@@ -5,16 +5,22 @@ const common=new Set('на по из и или для этот это такое
 const ending=/(?:иями|ямі|амі|ями|ыми|ими|ога|аму|ому|ого|его|ая|ае|ія|ые|ыя|ие|іі|ымі|ое|ее|ий|ій|ый|эй|ых|іх|ой|ей|аў|оў|ям|ах|ам|ем|ия|ье|ів|ов|ей|ом|ую|юю|ся|цца|ы|і|е|а|у|ю|я|о|и|ь)$/u;
 const en=/(?:ingly|edly|ing|ied|ed|es|s)$/u;
 function keys(text){
- const words=(String(text).normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/[\u00ad\u200b\u200c\u200d\u2060\ufeff]/g,'').match(/[\p{L}\p{N}]+/gu)||[]);
- const out=new Set();let prev=[];
+ const words=(String(text).normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/\u0301/gu,'').replace(/(\p{L})-\r?\n(?=\p{Ll})/gu,'$1').replace(/[\u00ad\u200b\u200c\u200d\u2060\ufeff]/g,'').match(/[\p{L}\p{N}]+/gu)||[]);
+ return shingles(words).triples;
+}
+function shingles(words,includePairs=false){
+ const triples=new Set(),pairs=includePairs?new Set():null;
+ let a,b;
  for(const raw of words){
   if(raw.length<4||common.has(raw)||!/^\p{L}+$/u.test(raw))continue;
   const stem=raw.length>=6?raw.replace(/\p{Script=Cyrillic}/u.test(raw)?ending:en,''):raw;
-  const w=stem.length>=4?stem:raw;prev.push(w);
-  if(prev.length===3){if(new Set(prev).size===3)out.add(prev.join(' '));prev.shift();}
+  const w=stem.length>=4?stem:raw;
+  if(pairs&&b&&b!==w)pairs.add(b+' '+w);
+  if(a&&a!==b&&a!==w&&b!==w)triples.add(a+' '+b+' '+w);
+  a=b;b=w;
  }
- return out;
+ return {triples,pairs};
 }
 function count(wanted,text){if(!wanted.size)return 0;let hits=0;for(const k of keys(text)){if(wanted.has(k))hits++;}return hits;}
-root.OrigentisRetrieval={keys,count};
+root.OrigentisRetrieval={keys,count,shingles};
 })(self);

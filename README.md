@@ -1,4 +1,14 @@
-# Origentis 3.0
+# Origentis 4.0
+
+[Открыть сайт](https://energoplay.github.io/origentis/) · [Изменения и контрольные испытания](CHANGELOG.md)
+
+Проверка заимствований в браузере. Внешний поиск требует согласия и передаёт короткие запросы. По умолчанию используются доступные локальные материалы. Формат сайта статический, GitHub Pages публикует корень main. Для отдельной сборки из индекса Git выполните `python tools/build-site.py /tmp/origentis-site` с новым путём, затем `python -m http.server 8760 --bind 127.0.0.1 --directory /tmp/origentis-site`. В каталоге сборки есть контрольные суммы runtime.sha256. Стандартному пользователю не нужны ключи, платные модели или подписка.
+
+- [Точное и изменённое совпадение, цитирование](MATCH-V4.md), [источники и пределы охвата](SOURCES-4.md), [академическая коллекция](ACADEMIC-CORPUS.md), [Wikipedia](CORPUS-LICENSE.md).
+- [Смысловые кандидаты](SEMANTIC.md), [экспериментальный RU-классификатор и ограничения](AI-MODEL.md), [два формата PDF](REPORTS.md).
+- В интерфейсе, результатах и PDF используются поля одного объекта анализа. Изменённые и смысловые фрагменты требуют проверки. Классификатор не определяет долю машинного текста. Для школьных и научных работ качество модели не подтверждено.
+
+## История версии 3.0
 
 The existing browser-based analyzer is preserved. New: academic layout, report verification at verify.html, opt-in Cloudflare D1 registry, SHA-256 verification of exact downloaded bytes, local full text preview and extended vector PDF evidence, descriptive style index and DOI metadata lookup. Registry records are client-submitted, not independently authenticated analysis. See [server deployment and trust model](server/DEPLOY.md) and [methodology](info.html). No paid plan upgrade was requested. See tests/style-index.cjs and tests/registry-contract.mjs.
 

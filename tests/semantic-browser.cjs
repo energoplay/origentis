@@ -78,23 +78,33 @@ const setup=spawn('python',['-c',server],{stdio:'ignore'});
   assert.ok(stages.some(x=>/фрагментов: \d+ из/.test(x)),JSON.stringify(stages));
   const before=egress.length;
   assetsOffline=true;
+  await page.locator('.advanced > summary').click();
   await page.locator('#local-corpus').uncheck();
+  async function check(expected){
+   const old=await page.locator('#result .result-heading small').allTextContents();
+   await page.locator('#run').click();
+   await page.waitForFunction(old=>{
+    const current=document.querySelector('#result .result-heading small')?.textContent;
+    return current&&current!==old[0]&&!document.querySelector('#run').disabled;
+   },old,{timeout:150000});
+   const result=await page.evaluate(async()=>{
+    const id=document.querySelector('#result .result-heading small').textContent.match(/[a-f0-9]{32}/)[0];
+    return (await(await OrigentisBrowserApi('/api/jobs/'+id)).json()).result;
+   });
+   assert.equal(result.coverage.semantic_state,expected);
+   if(expected==='active')assert.ok(result.suspicions.some(x=>x.kind==='possible_translation'));
+   return result.percent;
+  }
   await page.locator('#document').setInputFiles({name:'ru.txt',mimeType:'text/plain',buffer:Buffer.from(ru)});
   await page.locator('#sources').setInputFiles({name:'be-source.txt',mimeType:'text/plain',buffer:Buffer.from(tr)});
-  await page.locator('#run').click();
-  await page.locator('#result').getByText(/Смысловой и переводной анализ: отключён/).waitFor({timeout:45000});
-  const metrics=await page.locator('#result .metrics').first().innerText();
+  const metrics=await check('disabled');
   assert.equal(egress.length,before);
   await page.locator('#local-semantic').check();
-  await page.locator('#run').click();
-  await page.locator('#result').getByText(/Возможный перевод/).first().waitFor({timeout:110000});
-  assert.equal(await page.locator('#result .metrics').first().innerText(),metrics);
+  assert.deepEqual(await check('active'),metrics);
   assert.equal(egress.length,before,'all pinned files, including WASM and JS, should be available on the second run');
   console.log('PASS warm run made zero model requests and preserved report percentages');
   await page.evaluate(async()=>{for(const k of await caches.keys())await caches.delete(k);});
-  await page.locator('#run').click();
-  await page.locator('#result').getByText(/Смысловой и переводной анализ: недоступен/).waitFor({timeout:45000});
-  assert.equal(await page.locator('#result .metrics').first().innerText(),metrics);
+  assert.deepEqual(await check('unavailable'),metrics);
   console.log('PASS browser fallback preserves base report if cache and model server are unavailable');
  }finally{await b.close();}
 })().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{setup.kill();if(fixtureCreated)fs.unlinkSync('.test-model');});

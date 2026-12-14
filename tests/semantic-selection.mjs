@@ -1,0 +1,20 @@
+import {plan,rankCandidates} from '../semantic-core.mjs';
+import assert from 'node:assert/strict';
+
+const text='Архивариусы выяснили, что перенесенные в запасники гравюры существенно лучше сохранили цвет и текстуру бумаги.';
+const unrelated=i=>'The archive held old and new maps in a dry basement room with serial number '+i+'.';
+const pools=Array.from({length:100},(_,i)=>({text:unrelated(i)}));
+pools[61].text='Гравюры сохранили исходную текстуру бумаги из-за того, что их вовремя переместили в запасники.';
+const packet=plan({text},pools,[],'quick');
+assert.equal(packet.sources.length,45);
+assert.equal(packet.sourcesTotal,100);
+assert(packet.sources.some(x=>x.text===pools[61].text));
+assert(packet.sources.some(x=>x.text===unrelated(99)));
+const uneven=plan({text},[{text:unrelated(200)},{text:pools.map(p=>p.text).join(' ')}],[],'quick');
+assert.equal(uneven.sources.length,45);
+const p=plan({text:text+' '+pools[61].text},[{text:unrelated(0)}]);
+const vec=x=>[x,Math.sqrt(1-x*x)];
+const ranked=rankCandidates(p,{document:[vec(.89),vec(.899)],sources:[[1,0]]});
+assert.equal(ranked.length,1);
+assert.equal(ranked[0].text,pools[61].text);
+console.log('PASS late rare-term anchor, quota redistribution, reciprocal neighbourhood');

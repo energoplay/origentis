@@ -5,13 +5,13 @@
  const uiCorpus='Белорусские темы · локальный индекс';
  const stop=new Set('на по из и или для этот это такое также была были after that with from about house their гэты гэта гэтых яна яны сваё былі часам'.split(' '));
  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
- const wordlist=t=>Array.from(t.normalize('NFKC').toLowerCase().replace(/ё/g,'е').matchAll(/[\p{L}\p{N}]+/gu),m=>m[0]);
+ const wordlist=t=>Array.from(t.normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/[\u0301\u00ad\u200b\u200c\u200d\u2060\ufeff]/gu,'').replace(/(\p{L})-\r?\n(?=\p{Ll})/gu,'$1').matchAll(/[\p{L}\p{N}]+/gu),m=>m[0]);
 
  async function readResponse(url,max,attempts=1,deadline){
   for(let n=0;n<attempts;n++){
    const ms=deadline?Math.min(8500,deadline-Date.now()):8500;
    if(ms<=0)throw new Error('Search deadline');
-   let response;try{response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(ms)});}catch(e){if(n+1<attempts&&(!deadline||deadline-Date.now()>500)){await sleep(330);continue;}throw e;}
+   let response;try{response=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(ms)});}catch(e){if(n+1<attempts&&(!deadline||deadline-Date.now()>500)){await sleep(330);continue;}throw e;}
    if(!response.ok){
     if(n===0&&attempts>1&&[502,503,504].includes(response.status)){await sleep(330);continue;}
     throw new Error('HTTP '+response.status);
@@ -37,10 +37,13 @@
      gsrlimit:'1',prop:'extracts|info',explaintext:'1',exsectionformat:'plain',inprop:'url',redirects:'1',maxlag:'5'};
    return [domain,'https://'+domain+'/w/api.php?'+new URLSearchParams(p)];
  }
- async function wiki(window,type,keywordFallback,deadline){
+ async function wiki(window,type,keywordFallback,deadline,cache){
   const pull=async(terms)=>{
    const [domain,url]=wikiParams(window,type,terms);
-   const v=await json(url,950000,2,deadline);
+   // Share duplicate keyword lookups only inside this check.
+   if(!cache.has(url))cache.set(url,json(url,950000,2,deadline));
+   const v=await cache.get(url);
+   if(!v?.query?.pages&&v?.batchcomplete!==true&&!v?.error)throw Error('Missing MediaWiki data');
    if(v.error)throw new Error('MediaWiki API '+String(v.error.code));
    return (v?.query?.pages||[]).flatMap(article=>{
      if(typeof article.extract!=='string'||article.extract.length<120||article.extract.length>280000||typeof article.fullurl!=='string')return [];
@@ -51,7 +54,7 @@
   };
   const full=await pull(false);
   if(!full.length&&keywordFallback&&window.keywords){
-   try{return await pull(true);}catch{return full;}
+   return await pull(true);
   }
   return full;
  }
@@ -62,7 +65,7 @@
   if(deadline&&due>=deadline)throw new Error('Search deadline');
   lastNcbi=due;
   await sleep(Math.max(0,due-Date.now()));
-  return await readResponse('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'+path+'?'+new URLSearchParams({db:'pmc',tool:'origentis',...params}),1800000,2,deadline);
+  return await readResponse('https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'+path+'?'+new URLSearchParams({db:'pmc',tool:'origentis',...params}),1800000,1,deadline);
  }
  async function pmc(window,deadline){
   const j=JSON.parse(await ncbi('esearch.fcgi',{term:'"'+window.query+'" AND open access[filter]',retmode:'json',retmax:2},deadline));
@@ -89,31 +92,54 @@
   return [...new Set(Array.from(text.matchAll(/\bRFC[ \t-]*([1-9]\d{0,4})\b/gi),m=>m[1]))].slice(0,4);
  }
  function localRank(corpus,text,limit){
-   const source=wordlist(text);const grams=new Set();
-   for(let i=0;i+8<=source.length;i++){
-    const g=source.slice(i,i+8);
+   const source=wordlist(text), grams=new Set();
+   // Seven words, as in the final matcher. Repetition never boosts rank.
+   for(let i=0;i+7<=source.length;i++){
+    const g=source.slice(i,i+7);
     if(new Set(g.filter(x=>x.length>=4&&!stop.has(x))).size>=3)grams.add(g.join(' '));
    }
-   const matches=[],candidates=[],retrieval=self.OrigentisRetrieval,fuzzy=retrieval?.keys(text);
-   for(const v of (corpus?.items||[]).slice(0,140)){
-    if(typeof v.text!=='string'||typeof v.url!=='string'||v.text.length>125000)continue;
+   const matches=[], candidates=[], retrieval=self.OrigentisRetrieval;
+   const fuzzy=retrieval?.shingles(source,true), df=new Map();
+   const items=corpus?.items||[];
+   for(const v of items){
+    if(typeof v?.text!=='string'||typeof v.url!=='string'||v.text.length>125000)continue;
     let u;try{u=new URL(v.url);}catch{continue;}
-    if(u.protocol!=='https:'||!/^(be|ru|en)\.wikipedia\.org$/.test(u.host))continue;
-    const w=wordlist(v.text);let hits=0;
-    for(let i=0;i+8<=w.length;i++) if(grams.has(w.slice(i,i+8).join(' ')))hits++;
-    if(hits)matches.push({v,hits});else if(fuzzy){const h=retrieval.count(fuzzy,v.text);if(h>=3)candidates.push({v,hits:h});}
+    if(u.protocol!=='https:'||u.username||u.password||!/^(be|ru|en)\.wikipedia\.org$/.test(u.host))continue;
+    const w=wordlist(v.text), exact=new Set();
+    for(let i=0;i+7<=w.length;i++){
+      const key=w.slice(i,i+7).join(' ');
+      if(grams.has(key))exact.add(key);
+    }
+    if(exact.size){matches.push({v,hits:exact.size});continue;}
+    if(!fuzzy)continue;
+    const candidate=retrieval.shingles(w,true), shared=[];
+    let tri=0;
+    for(const k of candidate.triples)if(fuzzy.triples.has(k))tri++;
+    for(const k of candidate.pairs){
+     if(!fuzzy.pairs.has(k))continue;
+     shared.push(k);
+     df.set(k,(df.get(k)||0)+1);
+    }
+    if(tri>=3||shared.length>=6)candidates.push({v,tri,shared});
    }
+   // Adjacent stem pairs survive sparse edits. Downrank pairs common to many articles.
+   for(const c of candidates)c.hits=c.shared.reduce((n,k)=>n+Math.log((items.length+1)/df.get(k)),c.tri);
    const order=(a,b)=>b.hits-a.hits||(a.v.url<b.v.url?-1:1);
    return [...matches.sort(order),...candidates.sort(order).slice(0,2)].slice(0,limit).map(x=>x.v);
  }
- async function corpus(text,mode){
-  try{
+ let pendingCorpus;
+ async function loadCorpus(){
    const r=await fetch('./public-corpus.json',{credentials:'same-origin',signal:AbortSignal.timeout(7000)});
    if(!r.ok)throw Error('Local corpus not served');
-   const a=await r.json();if(!Array.isArray(a.items)||a.items.length<1)throw Error('Corpus missing');
+   const a=await r.json();if(!Array.isArray(a.items)||a.items.length<1||a.items.length>140)throw Error('Corpus missing or too large');
+   return a;
+ }
+ async function corpus(text,mode){
+  try{
+   const a=await(pendingCorpus??=loadCorpus());
    const results=localRank(a,text,{quick:4,standard:7,deep:10}[mode]);
    return [results,{name:uiCorpus,state:'active',sources:results.length,indexed:a.items.length}];
-  } catch{return [[],{name:uiCorpus,state:'unavailable',sources:0}];}
+  } catch{pendingCorpus=null;return [[],{name:uiCorpus,state:'unavailable',sources:0}];}
  }
  // Signals of topical relevance in successfully retrieved bodies, not evidence of copying.
  // A hint must have at least three distinct non-generic query terms in a short context.
@@ -139,7 +165,7 @@
   const budget={quick:8,standard:21,deep:36}[mode], maxChars={quick:850000,standard:1800000,deep:3200000}[mode];
   const deadline=Date.now()+{quick:16000,standard:32000,deep:57000}[mode], searchDeadline=deadline-8500;
   const states=Object.fromEntries(Object.keys(labels).map(key=>[key,{name:labels[key],state:online?'not_applicable':'disabled',sources:0,queries:0,failed:0}]));
-  const jobs=[],worked=new Set(), sourceIDs=[], sources=[],warnings=[];
+  const wikiCache=new Map(),jobs=[],worked=new Set(), sourceIDs=[], sources=[],warnings=[];
   const citations=online?rfcIDs(doc):[];
   if(online){
    const eligible=windows.map((w,i)=>w.lang==='en'?i:-1).filter(i=>i>=0);
@@ -151,15 +177,19 @@
    // Start with anchors across the document. Tight network deadlines should not
    // turn a deep check into a prefix-only check.
    const anchors=[...across(allIndices,Math.min(8,allIndices.length))];
+   // Give both ends and the centre a chance even if the first requests stall.
+   const priority=[...across(anchors,Math.min(3,anchors.length))];
+   anchors.sort((a,b)=>Number(priority.includes(b))-Number(priority.includes(a)));
    const used=new Set(anchors);
    const ordered=[...anchors,...allIndices.filter(i=>!used.has(i))];
+   for(const i of priority)jobs.push(['wiki',i,keywordSubset.has(i)]);
+   for(const n of citations)jobs.push(['rfc',n]);
    for(const i of ordered){
-    jobs.push(['wiki',i,keywordSubset.has(i)]);
+    if(!priority.includes(i))jobs.push(['wiki',i,keywordSubset.has(i)]);
     if(librarySubset.has(i))jobs.push(['library',i,false]);
     if(pmcSubset.has(i))jobs.push(['pmc',i]);
     if(europeSubset.has(i))jobs.push(['europe',i]);
    }
-   for(const n of citations)jobs.push(['rfc',n]);
   }
   const collected=new Array(jobs.length);let next=0,finishedJobs=0;
   onProgress({searchTasksDone:0,searchTasksTotal:jobs.length,fragmentsChecked:0});
@@ -171,7 +201,7 @@
      if(type==='pmc')collected[n]=await pmc(windows[i],searchDeadline);
      else if(type==='europe')collected[n]=await europe(windows[i],searchDeadline);
      else if(type==='rfc')collected[n]=[await rfc(i,searchDeadline)];
-     else collected[n]=await wiki(windows[i],type,keywords,searchDeadline);
+     else collected[n]=await wiki(windows[i],type,keywords,searchDeadline,wikiCache);
      states[type].queries++;
      if(type!=='rfc')worked.add(i);
     }catch{states[type].failed++;}
@@ -258,10 +288,16 @@
     }
    }
   }
-  const docLength=Array.from(doc).length||1;
-  const groups=new Set([...mapped.keys()].map(i=>Math.min(2,Math.floor(((windows[i].start+windows[i].end)/2)*3/docLength))));
+  const docLength=Array.from(doc).length;
+  // Span coverage includes punctuation inside the selected window, no double count.
+  let searchedChars=0,last=0;
+  for(const {start,end} of [...worked].map(i=>windows[i]).sort((a,b)=>a.start-b.start)){
+   if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end>docLength||end<=start)continue;
+   searchedChars+=Math.max(0,end-Math.max(last,start));last=Math.max(last,end);
+  }
+  const groups=new Set([...mapped.keys()].map(i=>Math.min(2,Math.floor(((windows[i].start+windows[i].end)/2)*3/(docLength||1)))));
   return [sources,{providers:Object.values(states),warnings,windows_total:windows.length,windows_searched:worked.size,
-    windows_relevant:mapped.size,web_distinct_relevant:relevantBodies.size,regions_relevant:groups.size,
+    document_chars:docLength,searched_chars:searchedChars,windows_relevant:mapped.size,web_distinct_relevant:relevantBodies.size,regions_relevant:groups.size,
     positions:windows.map((w,i)=>({start:w.start,end:w.end,page:w.page??null,checked:worked.has(i),relevant:mapped.has(i)})),semantic_state:'not_configured'}];
  }
  self.OrigentisSources={discover,corpus,localRank};

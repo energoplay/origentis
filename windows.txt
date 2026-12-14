@@ -1,17 +1,20 @@
 import bisect, collections, re, unicodedata
 
-_WORD = re.compile(r"[^\W_]+(?:[’'\-][^\W_]+)*", re.UNICODE)
+_WORD = re.compile(r"[^\W_]+(?:[’‘ʼ＇'\-][^\W_]+)*", re.UNICODE)
 _PRIVATE = re.compile(r"[^\s]+@[^\s]+|(?:https?://|www\.)\S+|\b(?:\d[ ().\-]?){8,}\b", re.I)
 _BREAK = re.compile(r"\n[ \t\r]*\n+|\f")
 _BE = re.compile(r"\b(?:гэты\w*|беларусі|беларуск\w*|найбуйнейш\w*|які[яхм]|горад\w*|з['’]яўляецца|сваі\w*|кніг\w*|гэт\w*|паводле|звестк\w*|праца\w*|каля|падчас)\b")
 
+_APOSTROPHES = str.maketrans("’‘ʼ＇", chr(39)*4)
+
 def _language(s):
+    s=unicodedata.normalize("NFKC",s).casefold().translate(_APOSTROPHES)
     latin=sum('a'<=c<='z' for c in s)
     cyr=sum('а'<=c<='я' or c in 'ёўіїєґ' for c in s)
     if latin>3*cyr and latin>8:return 'en'
     if 'ў' in s: return 'be'
     if re.search(r'[їєґ]',s): return 'uk'
-    if _BE.search(s): return 'be'
+    if _BE.search(s) or re.search(r"\b(?:пра|крыніцы|даследаванні|высновы|паводле|паміж|вынікі|былі|што|гэтыя|аднак|таксама|звесткі)\b",s): return 'be'
     if 'і' in s and re.search(r'[а-яёў]',s): return 'be' if re.search(r'\b(?:і|не|на|для|з|у|па|да|пра|без|аб)\b',s) else 'uk'
     if re.search(r'[ąćęłńóśźż]',s): return 'pl'
     if re.search(r'[а-яё]',s): return 'ru'
@@ -27,7 +30,7 @@ def windows(text, limit, blocks=None):
     if len(tokens)<16 or limit<=0:return []
     limit=min(int(limit),len(tokens)//16)
     starts=[m.start() for m in tokens]
-    normalized=[unicodedata.normalize("NFKC",m.group()).casefold() for m in tokens]
+    normalized=[unicodedata.normalize("NFKC",m.group()).casefold().translate(_APOSTROPHES) for m in tokens]
     freq=collections.Counter(normalized)
 
     # Real extraction blocks are Python code-point offsets, not rendered page estimates.
@@ -58,7 +61,7 @@ def windows(text, limit, blocks=None):
                 a0,z0=starts[i],tokens[end-1].end()
                 phrase=normalized[i:end]
                 if z0<=right and not any(len(word)>40 for word in phrase) and not _PRIVATE.search(text[max(0,a0-80):min(len(text),z0+80)]):
-                    quality=sum(min(len(x),15)/freq[x] for x in set(phrase) if len(x)>=4 and not x.isdecimal())
+                    quality=sum(min(len(x),15)/freq[x] for x in sorted(set(phrase)) if len(x)>=4 and not x.isdecimal())
                     q=' '.join(phrase)
                     words=[idx for idx in sorted(range(len(phrase)),key=lambda k:(freq[phrase[k]],-len(phrase[k]),k))[:5] if len(phrase[idx])>2]
                     keywords=' '.join(phrase[k] for k in sorted(words))

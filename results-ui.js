@@ -18,6 +18,41 @@ function evidence(parent,m){parent.replaceChildren();if(!m){parent.append(el('p'
  if(m.confidence==='candidate'||!['borrowed','quoted'].includes(m.kind))parent.append(el('p','notes','Кандидат для проверки, не доказанное заимствование.'));
  const pair=el('div','res-pair');for(const [k,v] of [['Документ',m.text||m.document_text],['Источник',m.source_text||m.snippet]]){const box=el('div');box.append(el('strong',null,k),el('p',null,v||'Не предоставлено'));pair.append(box);}parent.append(pair);
 }
+function detectorPanel(panel,a,text){
+ const d=a.detector;
+ if(d){
+  subtitle(panel,'Признаки машинной генерации');
+  panel.append(metric('Локальная оценка',d.status,d.detail,colors.ai));
+  panel.append(el('p','notes','Слова подсчитываются токенизатором модели. Оценка не устанавливает авторство. Для белорусского языка и академических работ качество не подтверждено.'));
+ }
+ if(!text)return;
+ function excerpts(title,rows,label,highlight){
+  if(!rows?.length)return;
+  subtitle(panel,title);
+  const list=el('div','res-evidence-list');
+  let i=0;
+  const more=btn('Показать ещё',append);
+  function append(){
+   const stop=Math.min(i+12,rows.length);
+   for(;i<stop;i++){
+    const row=rows[i],item=el('details','res-evidence-row');
+    item.append(el('summary',null,label(row,i)));
+    item.addEventListener('toggle',()=>{
+     if(item.open&&item.children.length===1)item.append(el(highlight?'mark':'p',null,text.slice(row.start,row.end)));
+    });
+    list.append(item);
+   }
+   more.hidden=i>=rows.length;
+  }
+  append();panel.append(list,more);
+ }
+ excerpts('Участки для ручной проверки',d?.regions,(_,i)=>'Фрагмент '+(i+1)+' · раскрыть текст',true);
+ if(a.local?.length){
+  panel.append(el('p','notes','Раскройте участок для просмотра текста. Разнообразие — доля разных слов в окне до 240 слов. Сдвиг показывает различие словарных частот соседних участков от 0 до 1. Язык определён приблизительно.'));
+  const names={ru:'RU',be:'BE',en:'EN',mixed:'смешанный',und:'язык не определён'};
+  excerpts('Стиль по участкам',a.local,(x,i)=>'№ '+(i+1)+' · '+names[x.language]+' · слов '+val(x.words)+' · разнообразие '+pct(100*x.diversity)+' · знаков на 100 слов '+val(x.punctuation)+' · сдвиг '+val(x.shift));
+ }
+}
 function textViewer(p,r){const chars=typeof r.document_text==='string'?Array.from(r.document_text):[],rows=[...(r.matches||[]).map(m=>({m,cat:m.kind==='quoted'?'quote':'exact'})),...(r.suspicions||[]).map(m=>({m,cat:m.kind==='lexical_candidate'?'lexical':'semantic'}))].filter(x=>Number.isInteger(x.m.start)&&Number.isInteger(x.m.end)&&x.m.start>=0&&x.m.end>x.m.start&&x.m.end<=chars.length);
  const per=16000,total=Math.max(1,Math.ceil(chars.length/per)),controls=el('div','res-controls'),filter=el('select','res-select'),position=el('span','muted'),text=el('div','res-document'),inspect=el('aside','res-inspector'),list=el('div','res-evidence-list');let at=0,source=null,chosen=null,shown=0;
  for(const [k,t] of [['all','Все категории'],['exact','Точные совпадения'],['quote','Цитаты'],['lexical','Изменённые фрагменты'],['semantic','Смысловые кандидаты']]){const opt=el('option',null,t);opt.value=k;filter.append(opt);}filter.setAttribute('aria-label','Фильтр совпадений');const previous=btn('Назад',()=>{at--;draw()}),next=btn('Далее',()=>{at++;draw()}),clear=btn('Все источники',()=>{source=null;chosen=null;refresh()});controls.append(filter,previous,position,next,clear);clear.hidden=true;
@@ -62,9 +97,12 @@ function render(panel,r,actions){
  subtitle(source,'Подтверждённые источники · '+(r.restored_summary?'—':group.length));source.append(el('p','muted','Доля — часть символов в расчёте, подтверждённая соответствующим источником. Кандидаты не включены.'));const sort=el('select','res-select');for(const [k,l] of [['chars','По объёму совпадений'],['type','По типу источника']]){const o=el('option',null,l);o.value=k;sort.append(o);}sort.setAttribute('aria-label','Сортировка источников');source.append(sort);const list=el('div','res-source-list');source.append(list);
  const showSources=()=>{list.replaceChildren();const sorted=group.slice().sort((a,b)=>sort.value==='type'?a.provider.localeCompare(b.provider,'ru')||b.chars-a.chars:b.chars-a.chars);if(!sorted.length)list.append(el('p','muted',r.restored_summary?'Источники не сохранены.':'Подтверждённых источников в доступных результатах нет.'));for(const [i,s] of sorted.entries()){const row=el('div','res-source-row');row.append(el('span','res-source-no',String(i+1).padStart(2,'0')));const b=el('div');b.append(s.url?anchor(s.title,s.url):el('strong',null,s.title),el('small','muted',s.domain+' · '+s.provider));row.append(b,metric('Фрагменты',val(s.count)),metric('Доля текста',pct(s.share)),btn('Фрагменты',()=>{t.select(1);viewer.showSource(s.key);}));list.append(row);}};sort.addEventListener('change',showSources);showSources();
  subtitle(source,'Области поиска и фактический охват');source.append(el('p','muted','Поисковых фрагментов: '+val(c.windows_searched)+' / '+val(c.windows_total)+' · полных текстов: '+val(c.full_texts)));
+ if(c.semantic_sampling){const s=c.semantic_sampling;source.append(el('p','muted','Смысловая проверка · фрагменты документа '+val(s.documents_checked)+' / '+val(s.documents_total)+' · фрагменты источников '+val(s.sources_checked)+' / '+val(s.sources_total)));}
+ if(c.document_chars>0&&Number.isFinite(c.searched_chars))source.append(el('p','muted','Фрагменты с ответами поисковых сервисов охватывают '+pct(100*c.searched_chars/c.document_chars)+' текста. Ответ может быть пустым. Полные тексты сравниваются локально.'));
  for(const p of c.providers||[]){const row=el('div','res-provider');row.append(el('strong',null,p.name||'Источник'),el('span','muted',D.providerStatus(p.state??p.status)+(Number.isFinite(p.queries)?' · запросов '+val(p.queries):'')+(Number.isFinite(p.sources)?' · текстов '+val(p.sources):'')));source.append(row);}
  if(c.bibliography?.length){subtitle(source,'Crossref · библиографические сведения');source.append(el('p','muted','Метаданные не считаются полнотекстовыми совпадениями.'));for(const m of c.bibliography)source.append(anchor(m.title||'Запись DOI',m.url));}
- subtitle(ai,'Стилевой анализ');const ac=metric('Индекс стилевого однообразия',D.aiValue(r),'Не вероятность генерации и не доказательство авторства.',colors.ai);ai.append(ac);if(Number.isFinite(a.index)){const bar=el('div','res-bar'),i=el('i');i.style.width=Math.min(100,Math.max(0,a.index))+'%';i.style.background=colors.ai;bar.append(i);ai.append(bar);}const ag=el('div','res-stats');for(const [k,v] of D.aiMetrics(a))if(Number.isFinite(v))ag.append(metric(k,val(v)));ai.append(ag,el('p','notes','Методика измеряет языковые характеристики. Научный стиль и грамотность не доказывают использование ИИ. Оценка по отдельным абзацам ядром не рассчитывается.'+(a.state==='insufficient'?' Требуется минимум 150 слов и 8 предложений.':'')));
+ detectorPanel(ai,a,r.document_text);
+ subtitle(ai,'Стилевой анализ');const ac=metric('Индекс стилевого однообразия',D.aiValue(r),'Не вероятность генерации и не доказательство авторства.',colors.ai);ai.append(ac);if(Number.isFinite(a.index)){const bar=el('div','res-bar'),i=el('i');i.style.width=Math.min(100,Math.max(0,a.index))+'%';i.style.background=colors.ai;bar.append(i);ai.append(bar);}const ag=el('div','res-stats');for(const [k,v] of D.aiMetrics(a))if(Number.isFinite(v))ag.append(metric(k,val(v)));ai.append(ag,el('p','notes','Методика измеряет языковые характеристики. Научный стиль и грамотность не доказывают использование ИИ.'+(a.state==='insufficient'?' Требуется минимум 150 слов и 8 предложений.':'')));
  subtitle(doc,'Информация о документе');const dl=el('dl','res-meta');for(const [k,v] of [['Название',r.name],...D.stat(r),['Дата проверки',D.date(r.date)],['Номер',r.id],['Версия алгоритма',r.version],['Символов в расчёте',val(r.eligible)],['Смысловой анализ',D.semanticStatus(c.semantic_state)]]){dl.append(el('dt',null,k),el('dd',null,v??'—'));}doc.append(dl);if(!Number.isFinite(r.pages))doc.append(el('p','muted','Точная пагинация не определена для данного формата.'));if(r.internal_repeats?.length){subtitle(doc,'Внутренние повторения');doc.append(el('p','muted','Не считаются внешними заимствованиями.'));for(const x of r.internal_repeats)doc.append(el('p',null,x.occurrences+' × '+x.text));}if(r.repeated_page_edges?.length){subtitle(doc,'Возможные повторяющиеся колонтитулы');for(const x of r.repeated_page_edges)doc.append(el('p',null,x.pages+' стр. · '+x.text));}
 }
 window.OrigentisResults={render,preview};

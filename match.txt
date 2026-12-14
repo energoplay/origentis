@@ -11,7 +11,19 @@ from urllib.parse import urlsplit
 
 _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
 _GAP = re.compile(r"\n[\s\u00a0]*\n")
-_SENT = re.compile(r"[^\n.!?;…]+(?:[.!?;…]+|$|(?=\n))")
+# Single visual line breaks are common in PDF. Keep wrapped words together.
+_SENT_BREAK = re.compile(r"[!?;…]+|\.+(?!\d)|\n[ \t\r]*\n+|\f")
+def _sentences(text,start=0,end=None):
+    if end is None:
+        end=len(text)
+    cursor=start
+    for m in _SENT_BREAK.finditer(text,start,end):
+        z=m.start() if m[0][0] in '\n\f' else m.end()
+        if z>cursor:
+            yield cursor,z
+        cursor=m.end()
+    if cursor<end:
+        yield cursor,end
 _INVISIBLE = frozenset('\u00ad\u200b\u200c\u200d\u2060\ufeff')
 _HOMO = str.maketrans('aceopxyABCEHKMOPTXY', 'асеорхyАВСЕНКМОРТХУ'.replace('y', 'у'))
 _IGNORE_KINDS = frozenset(('bibliography','references','header','footer','frontmatter','toc','titlepage','bibliography_heading'))
@@ -19,7 +31,9 @@ _COMMON = frozenset('a an is he she and were goes the in with to of from this fo
 _KEYS = ('original','borrowed','quoted','self')
 _URL = re.compile(r'https?://[^\s<>"»]+', re.I)
 _REF = re.compile(r'\[(\d{1,4})\]')
-_CITATION = re.compile(r'^\s*(?:[,.;:]\s*)?\[(\d{1,4})\]')
+_CITATION = re.compile(
+    r'^\s*(?:[,.;:]\s*)?\[\s*(\d{1,4})'
+    r'(?:\s*,\s*(?:с|стар|pp?)\.\s*\d{1,5}(?:\s*[-–—]\s*\d{1,5})?)?\s*\]', re.I)
 # PDF visual wrapping adds individual newlines to what is one quoted span.
 # A blank line/form feed still bounds the span; malformed quotes stay bounded.
 def _quote_pattern(opening, forbidden, closing):
@@ -32,7 +46,7 @@ _BIB_END = re.compile(r'^\s*(?:приложени[ея]|заключение|д�
 _NUMBERED_REF = re.compile(r'^\s*(?:\[(\d{1,4})\]|(\d{1,4})\s*[.)])\s*(.*)')
 _BIB_ENTRY = re.compile(r'^\s*(?:\[\d{1,4}\]|\d{1,4}\s*[.)])\s*')
 _DOI = re.compile(r'10\.\d{4,9}/[^\s<>"»]+', re.I)
-_HYPHEN_WRAP = re.compile(r'(?<=[^\W\d_])[-\u2010]\n[ \t]*(?=[a-zа-яёўіўі])', re.I)
+_HYPHEN_WRAP = re.compile(r'(?<=[^\W\d_])[-\u2010\u00ad][ \t]*\r?\n[ \t]*(?=[a-zа-яёўі])', re.I)
 _EXACT_LIMIT = 150_000
 _FUZZY_LIMIT = 20_000
 _GRAM = 7
@@ -42,9 +56,25 @@ _ENDING = re.compile(r'(?:иями|ямі|амі|ями|ыми|ими|ым|им|
 _EN_END = re.compile(r'(?:ingly|edly|ing|ied|ed|es|s)$')
 
 
+_APOSTROPHES = str.maketrans("’‘ʼ＇", chr(39)*4)
+_SPECIAL = re.compile(r"[\u0301\u0341" + ''.join(_INVISIBLE) + "]")
+_CYR = re.compile('[А-Яа-яЁёЎўІі]')
+_LAT = re.compile('[a-zA-Z]')
+
+def _canonical(v):
+    if _CYR.search(v) and _LAT.search(v):
+        v = v.translate(_HOMO)
+    return v.casefold()
+
+
 def _norm(s):
-    if s.isascii() and '-\n' not in s:
+    if s.isascii() and not _HYPHEN_WRAP.search(s):
         return [(m.group().lower(),m.start(),m.end()) for m in _WORD.finditer(s)]
+    # All substitutions here are length preserving. Decomposed ў/й/ё
+    # are composed by NFKC before optional Cyrillic stress removal.
+    s = s.translate(_APOSTROPHES)
+    if not _SPECIAL.search(s) and not _HYPHEN_WRAP.search(s) and unicodedata.is_normalized("NFKC",s):
+        return [(_canonical(m.group()),m.start(),m.end()) for m in _WORD.finditer(s)]
     out, offsets = [], []
     drops = {i for m in _HYPHEN_WRAP.finditer(s) for i in range(*m.span())}
     i = 0
@@ -56,16 +86,15 @@ def _norm(s):
         while j < len(s) and unicodedata.combining(s[j]):
             j += 1
         n = unicodedata.normalize("NFKC",s[i:j])
+        if _CYR.match(n):
+            n=n.replace('\u0301','')
         out.extend(n)
         offsets.extend([(i,j)] * len(n))
         i = j
     n = ''.join(out)
     words = []
     for m in _WORD.finditer(n):
-        v = m.group()
-        if re.search(r'[А-Яа-яЁёЎўІі]', v) and re.search(r'[a-zA-Z]', v):
-            v = v.translate(_HOMO)
-        words.append((v.casefold().replace('’',"'"), offsets[m.start()][0], offsets[m.end()-1][1]))
+        words.append((_canonical(m.group()), offsets[m.start()][0], offsets[m.end()-1][1]))
     return words
 
 
@@ -167,7 +196,8 @@ def _citation_spans(text, blocks):
         tail = tail.lstrip()
         n = _CITATION.match(tail)
         if n:
-            support = ' '.join(refs[n[1]])
+            entries = set(refs[n[1]])
+            support = entries.pop() if len(entries)==1 else ''
         else:
             marker = re.match(r'^[,.;:]?[ \t]*[\[(]?[ \t]*(?:(doi:)[ \t]*)?',tail,re.I)
             i = marker.end() if marker else 0
@@ -222,7 +252,7 @@ def _overlap(a,b):
     return max(0,min(a[1],b[1])-max(a[0],b[0]))
 
 
-def _exact_source(q_parts, src, warn):
+def _exact_source(q_parts, fingerprints, src, warn):
     st = src['text']
     tokens = _norm(st)
     if len(tokens) > _EXACT_LIMIT:
@@ -230,10 +260,11 @@ def _exact_source(q_parts, src, warn):
         warn.add('Полный текст одного или нескольких источников превышает лимит сравнения.')
     vals = [t[0] for t in tokens]
     lex = Counter(vals)
+    src_rare_max = max(12,len(vals)//900)
     index = defaultdict(list)
     for j in range(len(vals)-_GRAM+1):
         key = tuple(vals[j:j+_GRAM])
-        if len(set(key)-_COMMON) >= 3 and len(index[key]) < 40:
+        if key in fingerprints and len(index[key]) < 40:
             index[key].append(j)
     for qt, qs, qgrams, lexdoc, dt, doc_rare_max in q_parts:
         previous = {}
@@ -257,11 +288,20 @@ def _exact_source(q_parts, src, warn):
                 if z and z in _ENDPUNCT and st[d:d+1] == z:
                     b += 1
                     d += 1
-                distinct={w for w in qs[x:u] if w not in _COMMON and len(w)>=4 and lex[w] <= 12}
+                distinct={w for w in qs[x:u] if w not in _COMMON and len(w)>=4 and lex[w] <= src_rare_max}
                 rare_in_document={w for w in distinct if lexdoc[w] <= doc_rare_max}
                 # Repetition inside the document is not a reason to ignore a long,
                 # distinctive verbatim passage backed by an actual full text.
                 strong_repeated=(u-x>=14 and len(distinct)>=5 and b-a>=85)
+                # Repeated observation logs can have no rare words at all.
+                # Require long contiguous text, lexical content and several
+                # disjoint anchors unique in the source (e.g. data values).
+                if not strong_repeated and u-x>=80:
+                    anchors=sum(len(index.get(qgrams[k],()))==1
+                                for k in range(x,u-_GRAM+1,_GRAM))
+                    strong_repeated=(anchors>=5 and len({
+                        w for w in qs[x:u] if w.isalpha() and len(w)>=4 and w not in _COMMON
+                    })>=8)
                 if b-a < 40 or (len(rare_in_document)<3 and not strong_repeated):
                     continue
                 if _formula(qs[x:u]):
@@ -301,16 +341,16 @@ def _sentence_index(src, deep):
         for w in sorted(useful):
             if len(ix[w]) <= 70:
                 ix[w].append(pos)
-    for m in _SENT.finditer(st):
-        ws = [t[0] for t in _norm(m[0])]
+    for a,b in _sentences(st):
+        ws = [t[0] for t in _norm(st[a:b])]
         if 5 <= len(ws) <= 150 and not _formula(ws):
             norms = tuple(_stem(w) for w in ws)
-            add(m.start(),m.end(),norms)
+            add(a,b,norms)
             # In deep mode index adjacent sentences too: a pasted clause may
             # span punctuation that differs between document and source.
-            if deep and prev and len(prev[2])+len(norms) <= 100 and not _GAP.search(st,prev[1],m.start()):
-                add(prev[0],m.end(),prev[2]+norms)
-            prev=(m.start(),m.end(),norms)
+            if deep and prev and len(prev[2])+len(norms) <= 100 and not _GAP.search(st,prev[1],a):
+                add(prev[0],b,prev[2]+norms)
+            prev=(a,b,norms)
             if len(seqs)>=_FUZZY_LIMIT:
                 limited=True
                 break
@@ -329,12 +369,11 @@ def _suspect(text, blocks, sources, mode, found, maxitems, warn):
     for start,end,kind,page in blocks:
         if kind in _IGNORE_KINDS:
             continue
-        for match in _SENT.finditer(text,start,end):
-            a,b = match.span()
+        for a,b in _sentences(text,start,end):
             q = bisect_right(ends,a)
             if sum(_overlap((a,b),sp) for sp in spans[q:bisect_right(ends,b)+1]) >= (b-a)*0.82:
                 continue
-            ws = [t[0] for t in _norm(match[0])]
+            ws = [t[0] for t in _norm(text[a:b])]
             if not 8 <= len(ws) <= 150 or _formula(ws):
                 continue
             norms=tuple(_stem(w) for w in ws)
@@ -345,8 +384,9 @@ def _suspect(text, blocks, sources, mode, found, maxitems, warn):
         return []
     max_queries=1600 if deep else 640
     if len(queries)>max_queries:
+        total_queries=len(queries)
         queries=[queries[round(i*(len(queries)-1)/(max_queries-1))] for i in range(max_queries)]
-        warn.add('Изменённые фрагменты: равномерная выборка по документу; точные совпадения проверены отдельно.')
+        warn.add(f'Изменённые фрагменты: равномерно отобрано {len(queries)} из {total_queries} подходящих предложений; точные совпадения проверены отдельно.')
     best = {}
     budget = 60_000 if deep else 16_000
     def finish():
@@ -380,7 +420,11 @@ def _suspect(text, blocks, sources, mode, found, maxitems, warn):
                 seq=sm.ratio()
                 # Topics alone do not count: require an ordered multi-token anchor
                 # or essentially the same distinctive tokens after reordering.
-                if not ((len(significant_ordered)>=(4 if deep else 5) and longest>=3 and seq>=(0.36 if deep else 0.44)) or (len(common)>=8 and setscore>=.78)):
+                # Distributed edits can break every three-token anchor. Require
+                # at least six distinct content stems still aligned in order.
+                aligned = {w for m in ordered for w in norms[m.a:m.a+m.size] if w in common}
+                edited = len(aligned)>=6 and seq>=.64 and setscore>=.55
+                if not (edited or (len(significant_ordered)>=(4 if deep else 5) and longest>=3 and seq>=(0.36 if deep else 0.44)) or (len(common)>=8 and setscore>=.78)):
                     continue
                 title,url,provider=_metadata(src)
                 score=round((setscore+seq+containment)/3,4)
@@ -453,6 +497,9 @@ def analyze(doc, sources, *, mode='standard'):
         if len(t)>=_GRAM:
             q=tuple(w for w,_,_ in t)
             parts.append((t,q,[q[i:i+_GRAM] for i in range(len(q)-_GRAM+1)],wordcounts,text,doc_rare_max))
+    # Restrict each inverted source index to informative fingerprints
+    # present in this document. Keep full tuples for collision-free comparison.
+    fingerprints={g for _,_,grams,_,_,_ in parts for g in grams if len(set(g)-_COMMON)>=3}
     valid=[]
     for s in sorted((s for s in sources if isinstance(s.get('text'),str) and len(_WORD.findall(s['text'][:2500])) >= _GRAM),key=lambda x:(_dated(x.get('published')),*_metadata(x))):
         # Keep equal-text mirrors as alternative provenance and for citation recognition.
@@ -463,7 +510,7 @@ def analyze(doc, sources, *, mode='standard'):
         groups[fp].append(source)
     raw=[]
     for mirrors in groups.values():
-        for a,b,c,d,src in _exact_source(parts,mirrors[0],warnings):
+        for a,b,c,d,src in _exact_source(parts,fingerprints,mirrors[0],warnings):
             # The representative's offsets belong to its own downloaded full text.
             # Citations are verified against actual mirrors only with byte-equivalent text.
             src=next((m for m in mirrors if m['text']==src['text'] and _quoted(a,b,m,citations)),src)

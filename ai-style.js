@@ -1,6 +1,43 @@
 /* Descriptive stylometry, not a calibrated AI authorship classifier. */
 (function(root){
+// UTF-16 offsets refer to the unmodified extracted text. Windows overlap for
+// context only. Each token belongs to exactly one core interval.
+function localStyle(text){
+ const starts=[],words=[];
+ for(const m of text.matchAll(/[\p{L}\p{N}]+(?:[-’'ʼ][\p{L}\p{N}]+)*/gu)){
+  starts.push(m.index);
+  words.push(m[0].normalize('NFC').toLowerCase().replace(/[ʼ’]/g,"'"));
+ }
+ const rows=[],n=words.length;
+ if(n<150)return rows;
+ starts[0]=0;starts.push(text.length);
+ const size=240,step=120;
+ let previous;
+ for(let i=0;i<n;i+=step){
+  const end=i+step>=n? n:i+step;
+  const left=Math.max(0,Math.min(n-size,i-(size-step)/2)),right=Math.min(n,left+size);
+  const part=words.slice(left,right),sample=text.slice(starts[left],starts[right]);
+  const counts=new Map();
+  for(const w of part)counts.set(w,(counts.get(w)||0)+1);
+  // Total variation distance between adjacent non-overlapping cores.
+  const core=new Map();
+  for(let j=i;j<end;j++)core.set(words[j],(core.get(words[j])||0)+1);
+  let overlap=0;
+  if(previous)for(const [w,c] of core)overlap+=Math.min(c/(end-i),(previous.get(w)||0)/step);
+  const marks=sample.match(/\p{P}/gu)||[];
+  const be=part.filter(w=>/[іў]/u.test(w)).length,ru=part.filter(w=>/[иъщ]/u.test(w)).length;
+  const latin=part.filter(w=>/^[a-z'-]+$/.test(w)).length;
+  const language=latin>part.length*.8?'en':latin>part.length*.2?'mixed':
+   be>=3&&ru>=3?'mixed':be>=3?'be':ru>=3?'ru':'und';
+  rows.push({start:starts[i],end:starts[end],words:end-i,context:part.length,language,
+   diversity:counts.size/part.length,punctuation:100*marks.length/part.length,
+   shift:previous&&end-i===step?Math.max(0,1-overlap):null});
+  previous=core;
+ }
+ return rows;
+}
 function analyze(text,incomplete=false){
+ text=String(text||"");
  const s=String(text||'').normalize('NFC').trim(),tokens=s.toLowerCase().match(/[\p{L}\p{N}]+/gu)||[];
  const sentences=s.split(/[.!?…]+(?:\s+|$)/u).map(x=>x.toLowerCase().match(/[\p{L}\p{N}]+/gu)||[]).filter(x=>x.length>=4);
  if(tokens.length<150||sentences.length<8)return {state:'insufficient',words:tokens.length,sentences:sentences.length,incomplete};
@@ -20,7 +57,7 @@ function analyze(text,incomplete=false){
  const lexicalShift=windows.length>=2?Math.max(...windows)-Math.min(...windows):null;
  const templateDensity=templates*1000/tokens.length;
  const index=Math.round(10000*(repeated/n+regularity+trigramRepeat+1-mattr)/4)/100;
- return {state:'indicators',words:tokens.length,sentences:n,variation:Math.round(variation*100)/100,repeated,templates,mattr:Math.round(mattr*1000)/1000,trigram_repeat:Math.round(trigramRepeat*1000)/1000,index,incomplete,entropy:Math.round(entropy*100)/100,template_density:Math.round(templateDensity*100)/100,paragraph_variation:paragraphVariation===null?null:Math.round(paragraphVariation*100)/100,lexical_shift:lexicalShift===null?null:Math.round(lexicalShift*1000)/1000,paragraphs:paragraphs.length,method:'style-index-2'};
+ return {state:'indicators',local:localStyle(text),words:tokens.length,sentences:n,variation:Math.round(variation*100)/100,repeated,templates,mattr:Math.round(mattr*1000)/1000,trigram_repeat:Math.round(trigramRepeat*1000)/1000,index,incomplete,entropy:Math.round(entropy*100)/100,template_density:Math.round(templateDensity*100)/100,paragraph_variation:paragraphVariation===null?null:Math.round(paragraphVariation*100)/100,lexical_shift:lexicalShift===null?null:Math.round(lexicalShift*1000)/1000,paragraphs:paragraphs.length,method:'style-index-2'};
 }
 root.OrigentisAI={analyze};
 })(self);

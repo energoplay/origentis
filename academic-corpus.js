@@ -35,9 +35,8 @@
   const order=(a,b)=>b.hits-a.hits||(a.item.url<b.item.url?-1:a.item.url>b.item.url?1:0), limit=({quick:3,standard:7,deep:12})[mode]||7;
   return [...matches.sort(order),...candidates.sort(order).slice(0,mode==='deep'?3:2)].slice(0,limit).map(x=>x.item);
  }
- async function load(){
-  const limit=1500000;
-  const r=await fetch('./academic-corpus.json',{credentials:'same-origin',signal:AbortSignal.timeout(7000)});
+ async function load(path,limit){
+  const r=await fetch(path,{credentials:'same-origin',signal:AbortSignal.timeout(7000)});
   if(!r.ok||!r.body||Number(r.headers.get('content-length'))>limit)throw Error('Academic corpus missing');
   const read=r.body.getReader(), d=new TextDecoder();let size=0,txt='';
   try{
@@ -47,21 +46,65 @@
     txt+=d.decode(x.value,{stream:true});
    }
    const data=JSON.parse(txt+d.decode());
-   if(!getItems(data).length)throw Error('Academic corpus empty');
+
    return data;
   }finally{await read.cancel().catch(()=>{});}
+ }
+ // A shared 8-token span always has the same minimum across five 4-grams.
+ // Hash hits only select shards. rank() verifies the original strings.
+ function hash(key){
+  let h=2166136261;
+  for(let i=0;i<key.length;i++)h=Math.imul(h^key.charCodeAt(i),16777619);
+  return h>>>0;
+ }
+ function fingerprints(text){
+  const words=tokens(text), exact=new Set(), ring=[];
+  for(let i=3;i<words.length;i++){
+   ring[i%5]=hash(words.slice(i-3,i+1).join(' '));
+   if(i>=7)exact.add(Math.min(...ring));
+  }
+  return [exact,new Set(Array.from(self.OrigentisRetrieval?.keys(text)||[],hash))];
+ }
+ function count(encoded,query){
+  const bytes=atob(encoded);
+  if(bytes.length%4)throw Error('Invalid shard index');
+  let hits=0;
+  for(let i=0;i<bytes.length;i+=4){
+   const key=bytes.charCodeAt(i)*16777216+bytes.charCodeAt(i+1)*65536+bytes.charCodeAt(i+2)*256+bytes.charCodeAt(i+3);
+   if(query.has(key))hits++;
+  }
+  return hits;
  }
  let pending;
  function states(state){return Object.values(catalog).map(v=>({name:v.label,state,sources:0}));}
  async function corpus(text,mode){
   try{
-   const data=await(pending??=load());
-   const hits=rank(data,text,mode), items=getItems(data);
+   const index=await(pending??=load('./academic/index.json',1500000));
+   if(index.schema!==2||!index.items?.length||index.items.length>72)throw Error('Invalid corpus');
+   const [exact,fuzzy]=fingerprints(text);
+   const queue=index.items.map(row=>{
+    if(!Object.hasOwn(catalog,row.provider)||!/^[a-f0-9]{64}$/.test(row.sha256))throw Error('Invalid shard');
+    return {...row,a:count(row.exact,exact),b:count(row.fuzzy,fuzzy)};
+   }).filter(x=>x.a||x.b>=3).sort((a,b)=>b.a-a.a||b.b-a.b);
+   const failed=new Set(), items=[];
+   async function fetchNext(){
+    while(queue.length){
+     const row=queue.shift();
+     try{
+      const data=await load('./academic/'+row.sha256+'.json',520000);
+      const [item]=getItems(data);
+      if(!item||item.provider!==row.provider||item.sha256!==row.sha256)throw Error('Invalid article');
+      items.push(item);
+     }catch{failed.add(row.provider);}
+    }
+   }
+   await Promise.all([fetchNext(),fetchNext(),fetchNext()]);
+   const hits=items.length?rank({schema:1,items},text,mode):[];
    return [hits,Object.entries(catalog).map(([provider,v])=>{
-    const indexed=items.filter(x=>x.provider===provider).length;
-    return {name:v.label,state:indexed?'active':'unavailable',sources:hits.filter(x=>x.provider===provider).length,indexed};
+    const indexed=index.items.filter(x=>x.provider===provider).length;
+    return {name:v.label,state:failed.has(provider)?'partial':indexed?'active':'unavailable',sources:hits.filter(x=>x.provider===provider).length,indexed};
    })];
   }catch{pending=null;return [[],states('unavailable')];}
  }
- self.OrigentisAcademic={rank,corpus,disabled:()=>[[],states('disabled')]};
+ self.OrigentisAcademic={rank,corpus,fingerprints,getItems,disabled:()=>[[],states('disabled')]};
 })();

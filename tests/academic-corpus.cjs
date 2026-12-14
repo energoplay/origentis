@@ -4,18 +4,19 @@ const fs=require('node:fs');
 const {execFileSync}=require('node:child_process');
 const vm=require('node:vm');
 const corpus=JSON.parse(fs.readFileSync('academic-corpus.json'));
-let sent=0,broken=false;
-const context={self:{},URL,Response,AbortSignal,TextDecoder,fetch:async(url,settings)=>{
- assert.equal(url,'./academic-corpus.json');assert.equal(settings.credentials,'same-origin');
+let sent=0,manifests=0,broken=false;
+const context={self:{},URL,atob,Response,AbortSignal,TextDecoder,fetch:async(url,settings)=>{
+ assert.match(url,/^\.\/academic\/(index|[0-9a-f]{64})\.json$/);if(url.endsWith('index.json'))manifests++;assert.equal(settings.credentials,'same-origin');
  assert.equal(settings.method,undefined);assert.equal(settings.body,undefined);
  sent++;
  if(broken)return new Response('fail',{status:503});
- return Response.json(corpus);
+ return Response.json(JSON.parse(fs.readFileSync(url)));
 }};
 const russian='Компьютерное'; // Do not seed any URLs in document text.
 const belarusian='Мэта артыкула – выяўленне падабенстваў і адрозненняў у асвятленні НКС у беларускіх і польскіх медыя, што ў перспектыве можа стаць падставай для выпрацоўкі рэкамендацый па стварэнні этычнага кодэксу журналістаў і іншых актараў, якія працуюць з НКС1.';
 const compile=()=>vm.runInNewContext(fs.readFileSync('academic-corpus.js','utf8'),context);
 (async()=>{
+ vm.runInNewContext(fs.readFileSync('retrieval.js','utf8'),context);
  compile();
  const discover=context.self.OrigentisAcademic.corpus;
  assert.equal(corpus.items.length,12);
@@ -48,9 +49,27 @@ assert r['percent']['borrowed']>95 and r['matches'][0]['source_access']=='full_t
  const hacked=corpus.items.map(x=>({...x,license:'https://creativecommons.org/licenses/by-nc/4.0/'}));
  assert.equal(context.self.OrigentisAcademic.rank({schema:1,items:hacked},bntu,'deep').length,0);
  assert.ok(!context.self.OrigentisAcademic.rank({items:[{...bg,url:'https://example.com/tool'}]},sample,'standard').length);
- assert.equal(sent,1,'immutable corpus can be reused within a worker');
+ assert.equal(manifests,1,'immutable index reused within a worker');
+ assert.ok(sent<13,'only selected papers loaded');
+ const index=JSON.parse(fs.readFileSync('academic/index.json'));
+ assert.equal(index.items.length,22);
+ assert.equal(states.reduce((n,x)=>n+x.indexed,0),22);
+ const counts={};
+ for(const row of index.items){
+   const item=JSON.parse(fs.readFileSync('academic/'+row.sha256+'.json')).items[0];
+   assert.equal(require('node:crypto').createHash('sha256').update(item.text).digest('hex'),row.sha256);
+   const excerpt=item.text.slice(Math.floor(item.text.length/2)).slice(0,500);
+   const [results]=await discover(excerpt,'deep');
+   assert.equal(results[0]?.url,item.url,item.doi);
+   counts[item.lang]=(counts[item.lang]||0)+1;
+ }
+ console.log('Top-1 retrieval for 500-character midpoints:',counts);
+ broken=true;
+ const [missing,problems]=await discover(belarusian,'deep');
+ assert.equal(missing.length,0);
+ assert.ok(problems.some(x=>x.state==='partial'));
  broken=true; compile();
  const [nothing,status]=await context.self.OrigentisAcademic.corpus(russian,'quick');
  assert.equal(nothing.length,0);assert.ok(status.every(x=>x.state==='unavailable'));
- console.log('PASS: 12 CC BY academic works; original and new sources incl. BSU and BNTU; true matches; same-origin and failure.');
+ console.log('PASS: 22 CC BY academic works; original and new sources incl. BSU and BNTU; true matches; same-origin and failure.');
 })().catch(err=>{console.error(err);process.exitCode=1;});
