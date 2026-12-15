@@ -30,6 +30,6 @@ const meta=JSON.parse(fs.readFileSync(path.join(fixture,'meta.json'),'utf8')),se
  const long=await run(meta.long);await build(long,'brief','/tmp/stage4-long.pdf');
  await p.locator('#local-corpus').uncheck();const negative=await run('original.docx');assert.equal(negative.matches.length,0);await build(negative,'brief','/tmp/stage4-negative.pdf');
  const large=await run('large.pdf',path.join(__dirname,'.fixtures-process'));assert.equal(large.pages,30);await build(large,'brief','/tmp/stage4-large.pdf');
- await p.locator('#external').check();await p.locator('#mode').selectOption('quick');const partial=await run('network.docx',path.join(__dirname,'.fixtures-process'));assert.equal(partial.percent,null);await build(partial,'brief','/tmp/stage4-partial.pdf');}
+ await p.locator('#external').check();await p.locator('#mode').selectOption('quick');const partial=await run('network.docx',path.join(__dirname,'.fixtures-process'));assert.ok(partial.percent);await build(partial,'brief','/tmp/stage4-partial.pdf');}
  assert.deepEqual(errors,[]);console.log(process.env.STAGE4_FOCUS==='layout'?'PASS focused layout, no JS errors':'PASS long file name, negative, 30-page PDF, unavailable network, no JS errors');
  }finally{if(b)await b.close();server.kill();}})().catch(e=>{console.error(e);process.exitCode=1;});

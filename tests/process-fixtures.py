@@ -40,3 +40,7 @@ n.add_paragraph(known)
 n.add_paragraph('Careful measurements of sediment composition provide additional observations about the regional environment. Researchers selected several independent locations to evaluate variation in mineral concentrations and seasonal patterns.')
 n.add_paragraph('The laboratory documented the sampling procedure and compared the observations with established criteria. This control document deliberately contains enough ordinary words for the external search mechanism to select multiple phrases.')
 n.save(p/'network.docx')
+
+with ZipFile(p/'known.odt','w',ZIP_DEFLATED) as out:
+    out.writestr('mimetype','application/vnd.oasis.opendocument.text',compress_type=0)
+    out.writestr('content.xml','''<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>'''+known+'''</text:p></office:text></office:body></office:document-content>''')

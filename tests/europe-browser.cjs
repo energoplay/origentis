@@ -27,7 +27,7 @@ const setup=spawn('python',['-m','http.server','8762','--bind','127.0.0.1'],{std
   await page.locator('#local-corpus').uncheck();
   await upload();
   await page.locator('#run').click();
-  await page.getByText('Общий процент не показан',{exact:true}).waitFor({timeout:45000});
+  await page.getByText('Общий процент не рассчитан',{exact:true}).waitFor({timeout:45000});
   assert.equal(egress.length,0);
   await page.locator('#external').check();
   await page.locator('#run').click();

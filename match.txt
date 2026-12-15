@@ -241,11 +241,11 @@ def _blocks(doc,text):
 def _take_percent(counts, denominator):
     if not denominator:
         return None
-    bp = {k: counts[k]*10000//denominator for k in _KEYS}
-    left = 10000-sum(bp.values())
-    for k in sorted(_KEYS,key=lambda x:-(counts[x]*10000%denominator))[:left]:
-        bp[k] += 1
-    return {k: bp[k]/100 for k in _KEYS}
+    tenths = {k: counts[k]*1000//denominator for k in _KEYS}
+    left = 1000-sum(tenths.values())
+    for k in sorted(_KEYS,key=lambda x:-(counts[x]*1000%denominator))[:left]:
+        tenths[k] += 1
+    return {k: tenths[k]/10 for k in _KEYS}
 
 
 def _overlap(a,b):

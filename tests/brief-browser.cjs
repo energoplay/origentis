@@ -29,6 +29,6 @@ await p.getByRole('button',{name:'Предпросмотр',exact:true}).click()
 await p.locator('#sources').setInputFiles(meta.many_sources.map(n=>path.join(fixture,n)));
 const many=await run(meta.long,'many.docx');assert.ok(many.percent);const count=await p.evaluate(r=>OrigentisData.sources(r).length,many);assert.ok(count>=5,'Expected at least five actual matched sources: '+count);await pdf(many,'many-sources');await download(p.getByRole('button',{name:'Скачать PDF-отчёт',exact:true}));
 await p.locator('#external').check();await p.locator('#mode').selectOption('quick');
-const partial=await run('ДЕМО — Частично доступные источники.docx','many.docx');assert.ok(blocked>0);assert.equal(partial.percent,null);assert.ok(Number.isFinite(partial.observed_borrowed));await pdf(partial,'partial');
-assert.deepEqual(errors,[]);console.log('PASS actual three analyses, five or more matched sources, mobile download, same preview bytes, withheld percent, no page errors');
+const partial=await run('ДЕМО — Частично доступные источники.docx','many.docx');assert.ok(blocked>0);assert.ok(partial.percent);assert.ok(Number.isFinite(partial.observed_borrowed));await pdf(partial,'partial');
+assert.deepEqual(errors,[]);console.log('PASS actual three analyses, five or more matched sources, mobile download, same preview bytes, partial network result, no page errors');
 }finally{if(b)await b.close();server.kill()}})().catch(e=>{console.error(e);process.exitCode=1});

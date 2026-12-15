@@ -3,6 +3,8 @@
 'use strict';
 const val=n=>Number.isFinite(n)?new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n):'—';
 const pct=n=>Number.isFinite(n)?val(n)+' %':'—';
+const share=n=>Number.isFinite(n)?new Intl.NumberFormat('ru-RU',{minimumFractionDigits:1,maximumFractionDigits:1}).format(n)+' %':'Нет оценки';
+const searchLabel=r=>({local:'Локальная проверка',sampled:'Выборочный веб-поиск',limited:'Ограниченный веб-поиск'})[r.score?.search?.state];
 const date=d=>{const x=new Date(d);return Number.isFinite(x.getTime())?new Intl.DateTimeFormat('ru-RU',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Minsk'}).format(x)+' (Минск)':'—'};
 const labels={original:'Без найденных совпадений',borrowed:'Заимствования',quoted:'Распознанные цитаты',self:'Самоцитирование'},colors={original:'#176950',borrowed:'#b44f42',quoted:'#356eaa',self:'#8393a5',ai:'#7351a3'};
 const status=s=>({completed:'Проверка завершена',completed_with_limits:'Завершена с ограничениями',not_completed:'Проверка не завершена',limited:'Завершена с ограничениями'})[s]||'Статус не подтверждён';
@@ -19,5 +21,5 @@ const stat=r=>[['Формат',format(r)],['Страниц',Number.isFinite(r.pa
 const scope=r=>r.score?.message||'Сравнение ограничено доступными источниками.';
 const warnings=r=>[...new Set([...(r.warnings||[]),...(r.coverage?.warnings||[])].filter(x=>typeof x==='string'&&x.trim()))];
 const aiValue=r=>Number.isFinite(r.ai_style?.index)?val(r.ai_style.index)+' / 100':r.ai_style?.state==='insufficient'?'Недостаточно текста':'Не рассчитано';
-root.OrigentisData={val,pct,date,labels,colors,status,providerStatus,semanticStatus,link,type,key,sources,aiMetrics,format,stat,scope,warnings,aiValue};
+root.OrigentisData={val,pct,share,searchLabel,date,labels,colors,status,providerStatus,semanticStatus,link,type,key,sources,aiMetrics,format,stat,scope,warnings,aiValue};
 })(window);

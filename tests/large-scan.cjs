@@ -34,8 +34,8 @@ const server = spawn('python', ['-m', 'http.server', '8767', '--bind', '127.0.0.
   assert.match(result, /Локальный OCR: 16 страниц/);
   if(process.env.WITH_UNREADABLE==='1'){
    assert.match(result, /пропуск OCR: страницы 17\./);
-   assert.match(result, /Процент для всего PDF не показан/);
-   assert.doesNotMatch(result, /Без найденных совпадений\s+[\d,]+\s*%/);
+   assert.match(result, /прочитанным страницам/);
+   assert.match(result, /Без найденных совпадений\s+[\d,]+\s*%/);
    assert.doesNotMatch(result, /Пустые страницы: 17/);
   }else{
    assert.match(result, /Пустые страницы: 17\./);
@@ -45,6 +45,6 @@ const server = spawn('python', ['-m', 'http.server', '8767', '--bind', '127.0.0.
   assert.match(result, /стр\. 16/);
   assert.match(result, /Calibrating the optical alignment/);
   assert.deepEqual(remote, []);
-  console.log('PASS: 16 raster pages, evidence from page 16, no external traffic'+(process.env.WITH_UNREADABLE==='1'?', unreadable page reported and whole-document percent hidden':', blank page logged')+(process.env.RUN_CANCELLATION==='1'?', cancelled and restarted':''));
+  console.log('PASS: 16 raster pages, evidence from page 16, no external traffic'+(process.env.WITH_UNREADABLE==='1'?', unreadable page reported and percent scoped to extracted pages':', blank page logged')+(process.env.RUN_CANCELLATION==='1'?', cancelled and restarted':''));
  } finally { await b.close(); }
 })().catch(err=>{console.error(err);process.exitCode=1;}).finally(()=>{server.kill();fs.rmSync(tmp,{recursive:true,force:true});});

@@ -104,6 +104,10 @@ function analyze(text){
  }
  if(positive&&!academic)base.status='Признаки повышены';
  else if(majority&&weak===base.total)base.status='Признаки выражены слабо';
+ // Describe the pattern of model decisions, without estimating authorship.
+ if(base.status==='Признаки повышены')base.level=strong===base.total?'Сильные признаки':'Выраженные признаки';
+ else if(base.status==='Признаки выражены слабо')base.level=base.covered===words?'Минимальные признаки':'Слабые признаки';
+ else if(base.regions.length)base.level='Умеренные признаки в отдельных участках';
  if(base.status!=='Результат неопределён')base.confidence='Ограниченная';
  base.detail='CoAT · RU. Охват '+base.covered+' из '+words+' слов. '+
   (academic?'Научный жанр не валидирован. Повышенные сигналы не интерпретируются.':

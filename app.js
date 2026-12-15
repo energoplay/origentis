@@ -121,7 +121,6 @@
   forget.addEventListener('click',async()=>{if(!r.id)return;forget.disabled=true;try{const response=await window.OrigentisBrowserApi('/api/jobs/'+encodeURIComponent(r.id),{method:'DELETE',cache:'no-store'});if(!response.ok&&response.status!==404)throw Error('Не удалось удалить результат.');history.delete(r.id);updateHistory();if(latest?.id===r.id){latest=null;target.hidden=true;target.replaceChildren();$('empty-report').hidden=false;}notice('Локальный результат удалён. Зарегистрированный отчёт отзывается отдельно по ключу на странице проверки.');}catch(e){reportStatus.textContent=e.message;forget.disabled=false;}});
   actions.append(save);top.append(meta,actions);panel.append(top,reportStatus);
   if(r.restored_summary){save.hidden=true;panel.append(node('p','notes','Восстановлена только статистика. Для PDF и доказательств выполните новую проверку или откройте ранее скачанный файл. Эта сводка не регистрируется.'));}
-  if(r.match_failed){save.hidden=true;panel.append(node('p','notes','Сопоставление прервано. PDF недоступен для этого частичного результата; повторите проверку.'));}
   if(!r.restored_summary&&!r.match_failed&&r.status!=='not_completed')window.OrigentisRegistry.addActions(r,actions,panel);
   window.OrigentisResults.render(panel,r,actions);
   const bottom=node('div','res-bottom');bottom.append(forget);panel.append(bottom);

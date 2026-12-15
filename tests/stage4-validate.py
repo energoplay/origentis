@@ -59,7 +59,7 @@ validate('/tmp/stage4-actual-extended.pdf',False)
 if Path('/tmp/stage4-large.pdf').exists():assert '30' in validate('/tmp/stage4-large.pdf')[0].get_text()
 if Path('/tmp/stage4-partial.pdf').exists():
     p=validate('/tmp/stage4-partial.pdf')[0].get_text()
-    assert 'Общий процент недоступен' in p or 'Процент скрыт' in p
+    assert 'Внешний поиск выборочный' in p and re.search(r'\d,\d\s*%',p)
 render(brief[0],'brief-render.png')
 for i in range(len(ext)):render(ext[i],f'extended-page-{i+1}.png')
 for name in ['results-desktop.png','results-mobile.png']:

@@ -33,8 +33,8 @@ const server=spawn('python',['-m','http.server','8768','--bind','127.0.0.1'],{st
     return (await response.json()).result;
    });
    assert.equal(result.name,name);
-   assert.equal(result.percent,null,'Offline default corpus should not imply a general score');
-   assert.equal(result.score.reason,'local_index_only');
+   assert.ok(result.percent,'Offline comparison should report scoped shares');
+   assert.equal(result.score.search.state,'local');
    assert.ok(result.matches.length>0,name+' has no confirmed match');
    const pageList=[...new Set(result.matches.map(m=>m.page).filter(Number.isInteger))].sort((a,b)=>a-b);
    observations[name]={pages:result.pages,evidence_pages:pageList,source_count:result.source_count,counts:result.counts};

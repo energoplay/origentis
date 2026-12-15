@@ -43,7 +43,7 @@ async function build(r,kind){
   coverage.windows_searched>0&&coverage.document_chars>0&&Number.isFinite(coverage.searched_chars)
    ? 'Охват запросов '+pct(100*coverage.searched_chars/coverage.document_chars):''
  ].filter(Boolean).join(' · ');
- const styleNote='Индекс однообразия стиля не показывает долю машинного текста и не доказывает авторство.';
+ const styleNote=a.method==='style-index-lexical'?'Индекс по лексике и повторам. Разметки предложений недостаточно.':'Индекс однообразия стиля не показывает долю машинного текста и не доказывает авторство.';
  function cover(){
   page=doc.addPage([W,H]);rect(0,0,W,4,navy);
   const right=(v,top,size=10,color=ink,b=false)=>t(v,R-measure(v,size,b),top,size,color,b);
@@ -66,11 +66,11 @@ async function build(r,kind){
   fields.forEach(([k,v],i)=>{if(i)vline(fx-6,tableTop+8,tableBottom-7);t(k,fx,tableTop+9,8.1,muted);block(v,fx,tableTop+24,widths[i]-9,11.1,1,ink,true);fx+=widths[i];});
   const top=tableBottom+14;
   heading('01','Результаты сопоставления',top);
-  const main=r.percent?pct(r.percent.original):'—';
-  t(main,M,top+24,r.percent?41:35,r.percent?colors.original:muted,true);
-  t('Без найденных совпадений',M,top+71,10,ink,true);
+  const main=r.percent?D.share(r.percent.original):'Нет оценки';
+  t(main,M,top+24,r.percent?41:26,r.percent?colors.original:muted,true);
+  t(r.percent?'Без найденных совпадений':'Результат сопоставления',M,top+71,10,ink,true);
   const items=[['Заимствования',r.percent?.borrowed,colors.borrowed],['Распознанные цитаты',r.percent?.quoted,colors.quoted]];
-  items.forEach(([k,v,c],i)=>{const yy=top+26+i*32;rect(310,yy+3,4,16,c);t(k,322,yy+5,9.2,ink);right(pct(v),yy,17,c,true);});
+  items.forEach(([k,v,c],i)=>{const yy=top+26+i*32;rect(310,yy+3,4,16,c);t(k,322,yy+5,9.2,ink);right(D.share(v),yy,r.percent?17:10,c,true);});
   const barY=top+88;
   if(r.percent){
    let x=M;for(const k of Object.keys(labels)){const w=(R-M)*Math.max(0,Number(r.percent[k])||0)/100;rect(x,barY,w,9,colors[k]);x+=w;}
@@ -85,16 +85,16 @@ async function build(r,kind){
   const scopeEnd=block(scope,M,barY+17,R-M,9.1,3,muted,false,12.6);
   const aiTop=scopeEnd+7;rule(aiTop);heading('02','Анализ признаков ИИ',aiTop+12);
   if(detector?.confidence)block('Уверенность · '+detector.confidence,245,aiTop+12,R-245,8.8,1,muted);
-  const aiText=D.aiValue(r),aiSize=Number.isFinite(a.index)?25:13;
+  const aiText=D.aiValue(r),aiSize=Number.isFinite(a.index)?25:11;
   block(aiText,M,aiTop+32,188,aiSize,1,Number.isFinite(a.index)?colors.ai:muted,true);
   block(styleNote,245,aiTop+29,R-245,9.2,2,ink,false,12);
   const aiCoverage=Number.isFinite(detector?.covered)&&Number.isFinite(detector.words)
    ? ' · '+val(detector.covered)+' из '+val(detector.words)+' слов модели' : '';
-  block((detector?.status||'Детектор не запускался')+aiCoverage,245,aiTop+55,R-245,8.8,2,navy,true,11);
+  block((detector?.level||detector?.status||'Детектор не запускался')+aiCoverage,245,aiTop+55,R-245,8.8,2,navy,true,11);
   if(Number.isFinite(a.index)){rect(M,aiTop+64,176,5,'#e9e3f0');rect(M,aiTop+64,176*Math.max(0,Math.min(100,a.index))/100,5,colors.ai);}
   const srcTop=aiTop+82;rule(srcTop);heading('03','Источники и охват',srcTop+12);
   if(scopeFacts)block(scopeFacts,205,srcTop+12,R-205,8.8,1,muted);
-  const stats=[['Полных текстов',val(r.source_count??coverage.full_texts)],['С совпадениями',val(group.length)],['Фрагменты поиска',val(coverage.windows_searched)+' / '+val(coverage.windows_total)]];
+  const stats=[['Полных текстов',Number.isFinite(r.source_count)?val(r.source_count):'Не проверены'],['С совпадениями',val(group.length)],['Фрагменты поиска',Number.isFinite(coverage.windows_total)?val(coverage.windows_searched)+' / '+val(coverage.windows_total):'Не выполнялся']];
   const sw=(R-M)/3;
   stats.forEach(([k,v],i)=>{const x=M+i*sw+(i?10:0);if(i)vline(x-10,srcTop+34,srcTop+66);t(k,x,srcTop+32,8.8,muted);t(v,x,srcTop+46,15,navy,true);});
   const info=['Самоцитирование не установлено.','Смысловые кандидаты не входят в проценты.',r.incomplete_document?'Документ прочитан не полностью.':'',!Number.isFinite(r.pages)?'Точное число страниц не определено.':''].filter(Boolean).join(' ');
@@ -124,13 +124,14 @@ async function build(r,kind){
  if(kind==='extended'){
   newDetail('Статистика и интерпретация');
   flow('Документ: '+r.name,{b:true});flow('Отчёт № '+r.id+' · '+date(r.date));D.stat(r).forEach(([k,v])=>flow(k+': '+v));flow('Сопоставление',{size:13,b:true,gap:8});
-  for(const [k,l] of Object.entries(labels))flow(l+': '+(k==='self'&&!r.counts?.self?'Не установлено':pct(r.percent?.[k])));if(!r.percent)flow('Подтверждённые совпадения без цитат в обработанном тексте: '+pct(r.observed_borrowed));
+  for(const [k,l] of Object.entries(labels))flow(l+': '+(k==='self'&&!r.counts?.self?'Не установлено':D.share(r.percent?.[k])));if(!r.percent&&Number.isFinite(r.observed_borrowed))flow('Подтверждённые совпадения без цитат в обработанном тексте: '+pct(r.observed_borrowed));
   flow(D.scope(r),{color:muted});flow('Индекс однообразия стиля · '+D.aiValue(r),{b:true,size:12});
   flow(styleNote,{color:muted});
-  for(const [k,v] of D.aiMetrics(a))flow(k+': '+val(v));
+  for(const [k,v] of D.aiMetrics(a).filter(([,v])=>Number.isFinite(v)))flow(k+': '+val(v));
   space(80,'Анализ признаков ИИ');
   flow('Анализ признаков ИИ',{b:true,size:12});
   flow(detector?.status||'Детектор не запускался',{b:true});
+  if(detector?.level)flow(detector.level);
   if(detector?.confidence)flow('Уверенность · '+detector.confidence);
   if(Number.isFinite(detector?.flaggedWords)&&detector.covered>0){
    flow('В отмеченных фрагментах '+val(detector.flaggedWords)+' из '+val(detector.covered)+' проверенных слов. Пересечения учтены один раз. Это не доля машинного текста.',{color:muted});
@@ -158,7 +159,7 @@ async function build(r,kind){
  const pages=doc.getPages();pages.forEach((p,i)=>{page=p;rule(813);t('Origentis · информационный отчёт, не экспертное заключение',M,822,7.1,muted);const z=(i+1)+' / '+pages.length;t(z,R-measure(z,8,true),821,8,muted,true);});
  doc.setTitle((kind==='extended'?'Расширенный отчёт':'Отчёт')+' Origentis — '+String(r.name||'Документ'));doc.setCreator('Origentis');doc.setProducer('Origentis / pdf-lib');if(Number.isFinite(Date.parse(r.date)))doc.setCreationDate(new Date(r.date));return new Blob([await doc.save({useObjectStreams:false})],{type:'application/pdf'});
 }
-function generate(r,kind='brief'){if(!r||r.restored_summary||r.match_failed)return Promise.reject(Error('Для полного PDF требуется завершённое сопоставление.'));let m=cache.get(r);if(!m){m=new Map();cache.set(r,m);}if(!m.has(kind))m.set(kind,build(r,kind).catch(e=>{m.delete(kind);throw e;}));return m.get(kind);}
+function generate(r,kind='brief'){if(!r||r.restored_summary)return Promise.reject(Error('Для PDF требуется результат текущей проверки.'));let m=cache.get(r);if(!m){m=new Map();cache.set(r,m);}if(!m.has(kind))m.set(kind,build(r,kind).catch(e=>{m.delete(kind);throw e;}));return m.get(kind);}
 async function download(r,kind='brief'){const b=await generate(r,kind);save(b,filename(r,kind));return b;}
 window.OrigentisReport={...D,generate,download,downloadExtended:r=>download(r,'extended'),filename,save};
 })();

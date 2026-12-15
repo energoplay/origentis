@@ -19,13 +19,13 @@ for name in ['ordinary','many-sources','partial']:
         assert n(r[k]) in norm(text),(name,k)
     if r['percent']:
         for k in ('original','borrowed','quoted'):
-            assert n(r['percent'][k])+'%' in norm(text),(name,k)
+            assert f"{r['percent'][k]:.1f}%" in norm(text),(name,k)
     else:
         assert 'Общий процент недоступен' in text
         assert n(r['observed_borrowed'])+'%' in norm(text)
     detector=r['ai_style'].get('detector')
     if detector:
-        assert norm(detector['status']) in norm(text)
+        assert norm(detector.get('level',detector['status'])) in norm(text)
         if detector.get('confidence'):
             assert norm(detector['confidence']) in norm(text)
     assert norm(f"Совпадений {len(r['matches'])}") in norm(text)

@@ -1,28 +1,26 @@
 'use strict';
 (() => {
- const minimum={windows:3,answerRatio:2/3,relevantRatio:1/4,relevantWindows:2,uniqueWebTexts:2,documentRegions:2};
- const reasons={
-  unreadable:'Процент скрыт: не все страницы PDF прочитаны.',
-  no_sources:'Недостаточно данных для процента: нет пригодных полных текстов для сравнения.',
-  local_index_only:'Процент скрыт: проверена только локальная коллекция, которой недостаточно для оценки всего документа.',
-  few_windows:'Процент скрыт: слишком мало подходящих фрагментов для внешнего поиска.',
-  few_answers:'Процент скрыт: внешние источники ответили по слишком малой части фрагментов.',
-  few_sources:'Процент скрыт: найдено меньше двух разных полных текстов, относящихся к поисковым фразам.',
-  few_relevant_windows:'Процент скрыт: слишком мало поисковых фраз привели к подходящим полным текстам.',
-  one_region:'Процент скрыт: подходящие источники нашлись только для одной части документа.'
- };
- function evaluate({result,coverage,online,explicit,incomplete}){
-  const hidden=reason=>({state:'hidden',reason,message:reasons[reason]});
-  if(incomplete)return hidden('unreadable');
-  if(!result?.percent)return hidden('no_sources');
-  if(!online)return explicit>0?{state:'manual',reason:null,message:'Сравнение с добавленными и доступными локальными источниками. Не оценка всего интернета.'}:hidden('local_index_only');
-  const {windows_total:total,windows_searched:answered,windows_relevant:withText,web_distinct_relevant:unique,regions_relevant:regions}=coverage;
-  if(!(total>=minimum.windows))return hidden('few_windows');
-  if(!(answered>=Math.ceil(total*minimum.answerRatio)))return hidden('few_answers');
-  if(!(unique>=minimum.uniqueWebTexts))return hidden('few_sources');
-  if(!(withText>=Math.max(minimum.relevantWindows,Math.ceil(total*minimum.relevantRatio))))return hidden('few_relevant_windows');
-  if(!(regions>=minimum.documentRegions))return hidden('one_region');
-  return {state:'sampled',reason:null,message:'Процент только по доступным источникам. Внешний поиск выборочный, не проверка всего интернета.'};
+ function evaluate({result, coverage={}, online, incomplete, failure}){
+  const search={
+   state:online?'sampled':'local',
+   answered:coverage.windows_searched??0,
+   selected:coverage.windows_total??0,
+   relevant:coverage.windows_relevant??0
+  };
+  if(online&&(search.answered<search.selected||!search.relevant||
+   coverage.providers?.some(p=>['unavailable','limited','partial','error'].includes(p.state))))search.state='limited';
+  const unavailable=message=>({state:'hidden',reason:failure||(!result?.eligible&&result?.source_count>0?'no_eligible_text':'no_sources'),message,search});
+  if(failure)return unavailable({
+   pending:'Текст извлечён. Сопоставление не завершилось.',
+   text_limit:'Текст извлечён. Сопоставление недоступно: превышен лимит в 600 000 единиц UTF-16.',
+   matching_failed:'Сопоставление прервано. Статистика извлечённого текста сохранена.'
+  }[failure]);
+  if(!result?.percent)return unavailable(result?.source_count>0
+   ?'После исключения служебных разделов не осталось текста для расчёта.'
+   :'Для сопоставления не получено пригодных полных текстов.');
+  const subject=incomplete?'По прочитанным страницам':'По тексту в расчёте';
+  const materials=online?'и доступным материалам. Внешний поиск выборочный.':'и доступным локальным материалам. Внешний поиск отключён.';
+  return {state:online?'sampled':'manual',reason:null,message:subject+' '+materials,search};
  }
- self.OrigentisScorePolicy={evaluate};
+ globalThis.OrigentisScorePolicy={evaluate};
 })();
