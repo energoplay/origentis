@@ -47,44 +47,73 @@ function language(s){
  return null;
 }
 function analyze(text){
- const a=tokenize(text),regions=[];
- if(a.length<150)return {status:'Недостаточно данных',detail:'Для анализа нужно минимум 150 слов.',regions};
- const abstain=detail=>({status:'Результат неопределён',detail,regions:[],covered:0,scored:0,words:a.length});
- if(/[ўієїґ]/iu.test(text))return abstain('Смешанная или неподдерживаемая кириллица. Для белорусского языка модель не проверена.');
- if(/(?:doi\s*[:.]|10\.\d{4,9}\/|удк\s*\d|аннотация|ключевые слова|список литературы|библиографическ|список использованн|научный руководитель|реферат|диссертаци)/iu.test(text))
-  return abstain('Обнаружены признаки академического документа. Модель ненадёжна в этом жанре, вывод отключён.');
- let scored=0,total=0,last=null,weak=0,strong=0,covered=0,until=0;
-
- for(let i=0;;i=Math.min(a.length-60,i+30)){
-  const w=a.slice(i,i+60),start=w[0].index,end=w[59].index+w[59][0].length;
-  const s=text.slice(start,end),lang=language(s);
-  total++;
-  if(lang){
-   scored++;
-   covered+=i+60-Math.max(until,i);until=i+60;
-
-   const v=decision(features(s,w),weights[lang]);
-   if(v<0)weak++;
-   if(v>0){
-    strong++;
-    if(last&&last.lang===lang&&i-last.i>=30){
-     const prev=regions.at(-1);
-     if(prev&&prev.end>=last.start)prev.end=end;
-     else regions.push({start:last.start,end});
-    }
-    last={start,i,lang};
-   }else last=null;
-  }else last=null;
-  if(i===a.length-60)break;
+ const words=tokenize(text).length;
+ const base={method:'coat-mlp-lr-2',words,regions:[],covered:0,flaggedWords:0,scored:0,total:0,
+  status:'Результат неопределён',confidence:'Недостаточно оснований'};
+ if(words<150)return {...base,status:'Недостаточно данных',detail:'Для анализа нужно минимум 150 слов.'};
+ const filter=root.OrigentisSuitability||loadSuitability();
+ const {segments,structural:academic}=filter.analyze(text);
+ const runs=[],parts=[];
+ const structured=academic||/[ўієїґ]/iu.test(text)||segments.some(x=>x.lang==='en'||x.lang==='be'||x.reason==='references'||x.reason==='formula');
+ if(!structured)parts.push({start:0,end:text.length,ru:true});
+ let part;
+ for(const seg of structured?segments:[]){
+  const s=text.slice(seg.start,seg.end);
+  // A short ambiguous sentence may accompany a longer Russian passage.
+  // Never stitch across excluded text or an identified foreign language.
+  if((seg.reason&&!(seg.reason==='quotation'&&tokenize(s).length<7))||seg.lang==='be'||seg.lang==='en'||/[ўієїґ]/iu.test(s)){
+   part=null;continue;
+  }
+  if(!part){part={start:seg.start,ru:false};parts.push(part);}
+  part.ru ||= seg.lang==='ru';
+  part.end=seg.end;
  }
- if(!scored)return abstain('Нет подходящих русских фрагментов. Английская модель не прошла проверку качества.');
- // Local outliers accumulate with document length. Never surface isolated alerts.
- const consensus=strong>total/2&&regions.length>0;
- let status='Результат неопределён';
- if(consensus)status='Признаки повышены';
- else if(weak===total)status='Признаки выражены слабо';
- const detail='Опытная модель CoAT (RU), охват '+covered+' из '+a.length+' слов. Ненадёжна на научных текстах и современных ИИ. Не доказывает авторство.';
- return {status,detail,regions:consensus?regions:[],covered,words:a.length,scored,total,method:'coat-mlp-lr-1'};
+ let strong=0,weak=0;
+ for(const p of parts){
+  if(!p.ru)continue;
+  const a=tokenize(text.slice(p.start,p.end));
+  if(a.length<60)continue;
+  let run=null,until=0;
+  for(let i=0;;i=Math.min(a.length-60,i+30)){
+   const w=a.slice(i,i+60),start=p.start+w[0].index,end=p.start+w[59].index+w[59][0].length;
+   const s=text.slice(start,end);
+   base.total++;
+   if(language(s)){
+    base.scored++;
+    base.covered+=i+60-Math.max(until,i);until=i+60;
+    const value=decision(features(s,w),weights.ru);
+    if(value<0)weak++;
+    if(value>0){
+     strong++;
+     if(!run){run={start,first:i};runs.push(run);}
+     run.end=end;run.words=i+60-run.first;
+    }else run=null;
+   }else run=null;
+   if(i===a.length-60)break;
+  }
+ }
+ base.academic=academic;
+ if(base.covered<150)return {...base,detail:'Пригодно '+base.covered+' из '+words+' слов. Нужно 150 слов русской прозы. Для BE и EN модель не подтверждена.'};
+ const majority=base.covered>words/2;
+ const positive=majority&&strong>base.total/2&&runs.some(r=>r.words>=90);
+ // For isolated signals require a full minimum passage, not a single window.
+ // Suppress academic alerts until independent validation on that domain.
+ if(!academic)for(const {start,end,words:n} of runs){
+  if(n<(positive?90:150))continue;
+  base.regions.push({start,end});base.flaggedWords+=n;
+ }
+ if(positive&&!academic)base.status='Признаки повышены';
+ else if(majority&&weak===base.total)base.status='Признаки выражены слабо';
+ if(base.status!=='Результат неопределён')base.confidence='Ограниченная';
+ base.detail='CoAT · RU. Охват '+base.covered+' из '+words+' слов. '+
+  (academic?'Научный жанр не валидирован. Повышенные сигналы не интерпретируются.':
+   'Качество на современных генераторах не подтверждено.')+' Это не доказательство авторства.';
+ return base;
+}
+function loadSuitability(){
+ if(typeof require==='function')require('./suitability.js');
+ else importScripts('./suitability.js');
+ return root.OrigentisSuitability;
 }
 root.OrigentisModel={analyze};
 })(globalThis);

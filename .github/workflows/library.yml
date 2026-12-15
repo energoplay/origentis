@@ -1,0 +1,30 @@
+name: Rebuild bounded Wikipedia candidate snapshot
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '35 5 1 */3 *'
+permissions:
+  contents: read
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          python tools/fetch-library.py "$RUNNER_TEMP/cache" --batches 20
+          test "$(find "$RUNNER_TEMP/cache" -name '*.json' | wc -l)" = 40
+          mv library "$RUNNER_TEMP/current"
+          python tools/build-library.py "$RUNNER_TEMP/cache" library
+          node tests/library5.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: library-candidate
+          path: library/
+          retention-days: 7

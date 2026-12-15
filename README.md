@@ -1,3 +1,9 @@
+# Origentis 5.0
+
+[Изменения](RELEASE5.md) · [Индексы и источники](SOURCES-5.md) · [Сайт](https://energoplay.github.io/origentis/)
+
+Сведения ниже относятся к предыдущим версиям.
+
 # Origentis 4.0
 
 [Открыть сайт](https://energoplay.github.io/origentis/) · [Изменения и контрольные испытания](CHANGELOG.md)

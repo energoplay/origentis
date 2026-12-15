@@ -10,7 +10,7 @@ paths = subprocess.check_output(['git', 'ls-files', '-z']).decode().split('\0')
 hashes = []
 for name in sorted(filter(None, paths)):
     p = Path(name)
-    if p.parts[0] not in ('academic','vendor') and (len(p.parts)>1 or name.startswith('.git')):
+    if p.parts[0] not in ('academic','vendor','library') and (len(p.parts)>1 or name.startswith('.git')):
         continue
     target = dest / p
     target.parent.mkdir(parents=True,exist_ok=True)

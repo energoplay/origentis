@@ -1,7 +1,7 @@
 'use strict';
 (() => {
- const labels={wiki:'Википедия',library:'Викитека',pmc:'PubMed Central',europe:'Europe PMC',rfc:'RFC Editor',europeFull:'Europe PMC · полный текст XML'};
- const domains={wiki:'wikipedia.org',library:'wikisource.org'};
+ const labels={wiki:'Википедия',library:'Викитека',books:'Викиучебник',university:'Викиверситет',pmc:'PubMed Central',europe:'Europe PMC',rfc:'RFC Editor',europeFull:'Europe PMC · полный текст XML'};
+ const domains={wiki:'wikipedia.org',library:'wikisource.org',books:'wikibooks.org',university:'wikiversity.org'};
  const uiCorpus='Белорусские темы · локальный индекс';
  const stop=new Set('на по из и или для этот это такое также была были after that with from about house their гэты гэта гэтых яна яны сваё былі часам'.split(' '));
  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -49,6 +49,9 @@
      if(typeof article.extract!=='string'||article.extract.length<120||article.extract.length>280000||typeof article.fullurl!=='string')return [];
      let u;try{u=new URL(article.fullurl);}catch{return [];}
      if(u.host!==domain||u.protocol!=='https:'||u.username||u.password)return [];
+     // Exclude tables of contents, navigation stubs and unrelated keyword
+     // matches in the educational projects. A returned title is never evidence.
+     if((type==='books'||type==='university')&&!termsNearby(window.query,wordlist(article.extract)))return [];
      return [{title:article.title||domain,url:u.href,text:article.extract,provider:labels[type],revision_at:article.touched||null}];
    });
   };
@@ -173,6 +176,11 @@
    const pmcSubset=across(eligible,{quick:1,standard:3,deep:6}[mode]);
    const europeSubset=across(eligible,{quick:1,standard:2,deep:4}[mode]);
    const librarySubset=across(allIndices,{quick:2,standard:5,deep:12}[mode]);
+   // Additional projects accept exact phrases only. Never expand the union of
+   // transmitted spans or send the whole text to a new service.
+   const extra=windows.length>=3?{quick:0,standard:2,deep:5}[mode]:0;
+   const books=across(allIndices.filter(i=>['ru','be','en'].includes(windows[i].lang)),extra);
+   const university=across(allIndices.filter(i=>['ru','en'].includes(windows[i].lang)),extra);
    const keywordSubset=across(allIndices,{quick:0,standard:4,deep:12}[mode]);
    // Start with anchors across the document. Tight network deadlines should not
    // turn a deep check into a prefix-only check.
@@ -187,6 +195,8 @@
    for(const i of ordered){
     if(!priority.includes(i))jobs.push(['wiki',i,keywordSubset.has(i)]);
     if(librarySubset.has(i))jobs.push(['library',i,false]);
+    if(books.has(i))jobs.push(['books',i,false]);
+    if(university.has(i))jobs.push(['university',i,false]);
     if(pmcSubset.has(i))jobs.push(['pmc',i]);
     if(europeSubset.has(i))jobs.push(['europe',i]);
    }
@@ -208,7 +218,7 @@
     finally{finishedJobs++;onProgress({searchTasksDone:finishedJobs,searchTasksTotal:jobs.length,fragmentsChecked:worked.size});}
    }
   }));
-  const pools={wiki:[],library:[],pmc:[],europe:[],rfc:[]}, europeanIDs=[];
+  const pools={wiki:[],library:[],books:[],university:[],pmc:[],europe:[],rfc:[]}, europeanIDs=[];
   for(let i=0;i<jobs.length;i++){
    const type=jobs[i][0];
    if(type==='pmc')sourceIDs.push(...(collected[i]||[]));else if(type==='europe')europeanIDs.push(...(collected[i]||[]));else pools[type].push(...(collected[i]||[]));
@@ -255,7 +265,7 @@
    }));
   }
   let chars=0, excluded=0;
-  const seen=new Set(), schedule=['rfc','europe','pmc','wiki','library'];
+  const seen=new Set(), schedule=['rfc','europe','pmc','wiki','library','books','university'];
   while(sources.length<budget&&schedule.some(t=>pools[t].length)){
    for(const t of schedule){
     let x;

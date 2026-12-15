@@ -46,15 +46,26 @@ self.onmessage=async({data})=>{
    try{return JSON.parse(py.runPython("json.dumps(read_pmc(pmc_xml),ensure_ascii=False)"));}
    finally{py.globals.delete('pmc_xml');}
   };
+  const compact=navigator.deviceMemory<=2||navigator.hardwareConcurrency<=2;
+  const wide=navigator.deviceMemory>4&&navigator.hardwareConcurrency>4;
+  const libraryPromise=(async()=>{
+   if(!data.useCorpus)return [[],null];
+   importScripts('./library.js');
+   return self.OrigentisLibrary.corpus(text,mode,compact?1:wide?3:2);
+  })();
   const corpusPromise=data.useCorpus?self.OrigentisSources.corpus(document.text,mode):Promise.resolve([[],{name:'Белорусские темы · локальный индекс',state:'disabled',sources:0}]);
   const academicPromise=data.useCorpus?self.OrigentisAcademic.corpus(document.text,mode):self.OrigentisAcademic.disabled();
   const safe=(promise,fallback)=>Promise.resolve(promise).catch(()=>fallback);
   const unavailable={name:'Внешний поиск',state:'unavailable',sources:0};
-  const [[remote,coverage],[indexed,indexState],[academic,academicStates],bibliography]=await Promise.all([
-   safe(self.OrigentisSources.discover(fragments,data.online,mode,document.text,parser,stats=>stages('Поиск в доступных источниках',3,stats)),[[],{providers:[unavailable],warnings:['Внешний поиск прерван. Локальные материалы и остальные модули сохранены.'],windows_total:fragments.length,windows_searched:0,windows_relevant:0,web_distinct_relevant:0,regions_relevant:0,positions:[]}]),safe(corpusPromise,[[],{name:'Локальный индекс',state:'unavailable',sources:0}]),safe(academicPromise,[[],[{name:'Академическая коллекция',state:'unavailable',sources:0}]]),safe(self.OrigentisBibliography.lookup(document.text,data.online),{state:{name:'Crossref',state:'unavailable',sources:0,failed:1},items:[]})]);
+  const [[remote,coverage],[indexed,indexState],[academic,academicStates],[extra,extraState],bibliography]=await Promise.all([
+   safe(self.OrigentisSources.discover(fragments,data.online,mode,document.text,parser,stats=>stages('Поиск в доступных источниках',3,stats)),[[],{providers:[unavailable],warnings:['Внешний поиск прерван. Локальные материалы и остальные модули сохранены.'],windows_total:fragments.length,windows_searched:0,windows_relevant:0,web_distinct_relevant:0,regions_relevant:0,positions:[]}]),safe(corpusPromise,[[],{name:'Локальный индекс',state:'unavailable',sources:0}]),safe(academicPromise,[[],[{name:'Академическая коллекция',state:'unavailable',sources:0}]]),safe(libraryPromise,[[],{name:'Wikipedia · архив',state:'unavailable',sources:0}]),safe(self.OrigentisBibliography.lookup(document.text,data.online),{state:{name:'Crossref',state:'unavailable',sources:0,failed:1},items:[]})]);
   coverage.providers.push(bibliography.state);coverage.bibliography=bibliography.items;
   if(bibliography.state.failed)coverage.warnings.push('Часть библиографических DOI Crossref недоступна; метаданные не влияют на процент.');
-  coverage.providers.unshift(indexState,...academicStates);
+  const localStates=[indexState,...academicStates];
+  if(extraState)localStates.push(extraState);
+  coverage.providers.unshift(...localStates);
+  coverage.local_indexed=localStates.reduce((n,x)=>n+(x.indexed||0),0);
+  coverage.profile=compact?'compact':wide?'extended':'standard';
   const pages=new Set(), sampled=new Set();
   for(const block of document.blocks||[])if(block.page!=null)pages.add(block.page);
   for(const w of coverage.positions||[])if(w.checked&&w.page!=null)sampled.add(w.page);
@@ -64,7 +75,7 @@ self.onmessage=async({data})=>{
   coverage.pages_selected=new Set(fragments.map(w=>w.page).filter(p=>p!=null)).size;
   coverage.extracted_pages=pages.size||null;coverage.sampled_pages=sampled.size;
   coverage.providers.unshift({name:'Локальные TXT',state:local.length?'active':'not_configured',sources:local.length});
-  const all=[...new Map([...remote,...indexed,...academic,...local].map(x=>[x.url,x])).values()];
+  const all=[...new Map([...remote,...indexed,...academic,...extra,...local].map(x=>[x.url,x])).values()];
   coverage.full_texts=all.length;
   warnings.push(...coverage.warnings);
   warnings.push('Веб-версия: поиск ограничен указанными источниками; общего веб-индекса нет.');
@@ -106,7 +117,7 @@ json.dumps(a,ensure_ascii=False)
   const observed=Number.isFinite(r.eligible)&&r.eligible>0&&r.source_count>0&&Number.isFinite(r.counts?.borrowed)
     ? Math.round(10000*r.counts.borrowed/r.eligible)/100 : null;
   const base={...r,...diagnostics,timings,document_text:document.text,observed_borrowed:observed,date:new Date().toISOString(),coverage,id:data.id,name:data.name,score,
-    ai_style:ai,match_failed:matchFailed,version:'origentis-web-4.0',status:r.percent||incomplete||ai.state==='indicators'?'completed_with_limits':'not_completed',
+    ai_style:ai,match_failed:matchFailed,version:'origentis-web-5.0',status:r.percent||incomplete||ai.state==='indicators'?'completed_with_limits':'not_completed',
     incomplete_document:incomplete,percent:score.state==='hidden'?null:r.percent,
     counts:score.state==='hidden'?{...r.counts,original:null}:r.counts,
     warnings:[...new Set([...warnings,...(r.warnings||[])])]};

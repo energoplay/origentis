@@ -37,6 +37,12 @@ async function build(r,kind){
  function qr(url,x,top,size){const code=window.qrcode(0,'M');code.addData(url,'Byte');code.make();const n=code.getModuleCount(),cell=size/(n+8);rect(x,top,size,size,'#ffffff');for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(code.isDark(i,j))rect(x+(j+4)*cell,top+(i+4)*cell,cell+.015,cell+.015,navy);}
  const group=D.sources(r),coverage=r.coverage||{},a=r.ai_style||{};
  const detector=a.detector;
+ const scopeFacts=[
+  Number.isFinite(coverage.local_indexed)?'В индексах '+val(coverage.local_indexed):'',
+  r.match_failed?'':'Совпадений '+val(r.matches?.length),
+  coverage.windows_searched>0&&coverage.document_chars>0&&Number.isFinite(coverage.searched_chars)
+   ? 'Охват запросов '+pct(100*coverage.searched_chars/coverage.document_chars):''
+ ].filter(Boolean).join(' · ');
  const styleNote='Индекс однообразия стиля не показывает долю машинного текста и не доказывает авторство.';
  function cover(){
   page=doc.addPage([W,H]);rect(0,0,W,4,navy);
@@ -78,14 +84,16 @@ async function build(r,kind){
   if(!r.percent&&Number.isFinite(r.observed_borrowed))scope='Общий процент недоступен. Совпадения без цитат: '+pct(r.observed_borrowed)+' обработанного текста. '+scope.replace(/^Процент скрыт:\s*/, '').replace(/^./u,c=>c.toUpperCase());
   const scopeEnd=block(scope,M,barY+17,R-M,9.1,3,muted,false,12.6);
   const aiTop=scopeEnd+7;rule(aiTop);heading('02','Анализ признаков ИИ',aiTop+12);
+  if(detector?.confidence)block('Уверенность · '+detector.confidence,245,aiTop+12,R-245,8.8,1,muted);
   const aiText=D.aiValue(r),aiSize=Number.isFinite(a.index)?25:13;
   block(aiText,M,aiTop+32,188,aiSize,1,Number.isFinite(a.index)?colors.ai:muted,true);
   block(styleNote,245,aiTop+29,R-245,9.2,2,ink,false,12);
   const aiCoverage=Number.isFinite(detector?.covered)&&Number.isFinite(detector.words)
    ? ' · '+val(detector.covered)+' из '+val(detector.words)+' слов модели' : '';
-  block((detector?.status||'Детектор не запускался')+aiCoverage,245,aiTop+55,R-245,9.2,1,navy,true);
+  block((detector?.status||'Детектор не запускался')+aiCoverage,245,aiTop+55,R-245,8.8,2,navy,true,11);
   if(Number.isFinite(a.index)){rect(M,aiTop+64,176,5,'#e9e3f0');rect(M,aiTop+64,176*Math.max(0,Math.min(100,a.index))/100,5,colors.ai);}
-  const srcTop=aiTop+75;rule(srcTop);heading('03','Источники и охват',srcTop+12);
+  const srcTop=aiTop+82;rule(srcTop);heading('03','Источники и охват',srcTop+12);
+  if(scopeFacts)block(scopeFacts,205,srcTop+12,R-205,8.8,1,muted);
   const stats=[['Полных текстов',val(r.source_count??coverage.full_texts)],['С совпадениями',val(group.length)],['Фрагменты поиска',val(coverage.windows_searched)+' / '+val(coverage.windows_total)]];
   const sw=(R-M)/3;
   stats.forEach(([k,v],i)=>{const x=M+i*sw+(i?10:0);if(i)vline(x-10,srcTop+34,srcTop+66);t(k,x,srcTop+32,8.8,muted);t(v,x,srcTop+46,15,navy,true);});
@@ -123,6 +131,10 @@ async function build(r,kind){
   space(80,'Анализ признаков ИИ');
   flow('Анализ признаков ИИ',{b:true,size:12});
   flow(detector?.status||'Детектор не запускался',{b:true});
+  if(detector?.confidence)flow('Уверенность · '+detector.confidence);
+  if(Number.isFinite(detector?.flaggedWords)&&detector.covered>0){
+   flow('В отмеченных фрагментах '+val(detector.flaggedWords)+' из '+val(detector.covered)+' проверенных слов. Пересечения учтены один раз. Это не доля машинного текста.',{color:muted});
+  }
   if(detector?.detail)flow(detector.detail,{color:muted});
   if(detector)flow('Оценка не устанавливает авторство. Для белорусского языка и академических работ качество не подтверждено.',{color:muted});
   if(detector?.regions?.length){
@@ -132,7 +144,10 @@ async function build(r,kind){
     flow(val(start)+'–'+val(end)+' · '+sample+(end-start>200?'…':''),{section:'Анализ признаков ИИ'});
    }
   }
+  space(70,'Охват и ограничения');
   flow('Охват и ограничения',{b:true,size:12});
+  if(scopeFacts)flow(scopeFacts);
+  if(coverage.windows_searched>0)flow('Охват запросов учитывает текст фрагментов, по которым получен ответ, включая пустой. Внешний поиск выборочный.',{color:muted});
   for(const p of coverage.providers||[])flow((p.name||'Источник')+': '+providerStatus(p.state??p.status)+(Number.isFinite(p.sources)?' · текстов '+val(p.sources):''),{section:'Охват и ограничения'});
   for(const w of D.warnings(r))flow('• '+w,{size:9,color:muted,section:'Охват и ограничения'});
   if(group.length){section('Подтверждённые источники');for(const [i,s] of group.entries()){space(85,'Подтверждённые источники');flow((i+1)+'. '+s.title,{b:true,size:12,section:'Подтверждённые источники'});flow(s.provider+' · '+s.domain+' · '+s.count+' фрагм. · '+val(s.chars)+' символов · '+pct(s.share),{size:9,color:muted,section:'Подтверждённые источники'});if(s.url){flow(s.url,{size:8.5,color:navy,section:'Подтверждённые источники',url:s.url});}rule(Math.min(y+1,788));y+=10;}}

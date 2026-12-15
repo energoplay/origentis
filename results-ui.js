@@ -23,6 +23,7 @@ function detectorPanel(panel,a,text){
  if(d){
   subtitle(panel,'Признаки машинной генерации');
   panel.append(metric('Локальная оценка',d.status,d.detail,colors.ai));
+  if(d.confidence)panel.append(el('p','muted','Уверенность модели · '+d.confidence+(d.flaggedWords?' · слов в выделенных участках '+val(d.flaggedWords):'')));
   panel.append(el('p','notes','Слова подсчитываются токенизатором модели. Оценка не устанавливает авторство. Для белорусского языка и академических работ качество не подтверждено.'));
  }
  if(!text)return;
@@ -97,6 +98,7 @@ function render(panel,r,actions){
  subtitle(source,'Подтверждённые источники · '+(r.restored_summary?'—':group.length));source.append(el('p','muted','Доля — часть символов в расчёте, подтверждённая соответствующим источником. Кандидаты не включены.'));const sort=el('select','res-select');for(const [k,l] of [['chars','По объёму совпадений'],['type','По типу источника']]){const o=el('option',null,l);o.value=k;sort.append(o);}sort.setAttribute('aria-label','Сортировка источников');source.append(sort);const list=el('div','res-source-list');source.append(list);
  const showSources=()=>{list.replaceChildren();const sorted=group.slice().sort((a,b)=>sort.value==='type'?a.provider.localeCompare(b.provider,'ru')||b.chars-a.chars:b.chars-a.chars);if(!sorted.length)list.append(el('p','muted',r.restored_summary?'Источники не сохранены.':'Подтверждённых источников в доступных результатах нет.'));for(const [i,s] of sorted.entries()){const row=el('div','res-source-row');row.append(el('span','res-source-no',String(i+1).padStart(2,'0')));const b=el('div');b.append(s.url?anchor(s.title,s.url):el('strong',null,s.title),el('small','muted',s.domain+' · '+s.provider));row.append(b,metric('Фрагменты',val(s.count)),metric('Доля текста',pct(s.share)),btn('Фрагменты',()=>{t.select(1);viewer.showSource(s.key);}));list.append(row);}};sort.addEventListener('change',showSources);showSources();
  subtitle(source,'Области поиска и фактический охват');source.append(el('p','muted','Поисковых фрагментов: '+val(c.windows_searched)+' / '+val(c.windows_total)+' · полных текстов: '+val(c.full_texts)));
+ if(Number.isFinite(c.local_indexed))source.append(el('p','muted','Документов в опрошенных индексах · '+val(c.local_indexed)+' · подтверждённых фрагментов · '+val(r.matches.length)));
  if(c.semantic_sampling){const s=c.semantic_sampling;source.append(el('p','muted','Смысловая проверка · фрагменты документа '+val(s.documents_checked)+' / '+val(s.documents_total)+' · фрагменты источников '+val(s.sources_checked)+' / '+val(s.sources_total)));}
  if(c.document_chars>0&&Number.isFinite(c.searched_chars))source.append(el('p','muted','Фрагменты с ответами поисковых сервисов охватывают '+pct(100*c.searched_chars/c.document_chars)+' текста. Ответ может быть пустым. Полные тексты сравниваются локально.'));
  for(const p of c.providers||[]){const row=el('div','res-provider');row.append(el('strong',null,p.name||'Источник'),el('span','muted',D.providerStatus(p.state??p.status)+(Number.isFinite(p.queries)?' · запросов '+val(p.queries):'')+(Number.isFinite(p.sources)?' · текстов '+val(p.sources):'')));source.append(row);}

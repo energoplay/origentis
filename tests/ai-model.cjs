@@ -2,7 +2,7 @@ const assert=require('node:assert/strict');
 require('../ai-model.js');
 const {analyze}=OrigentisModel;
 assert.equal(analyze('текст '.repeat(149)).status,'Недостаточно данных');
-for(const s of ['The session starts here. ','Мы вывучаем беларускую мову ў школе. ','Аннотация к исследованию климата. ']){
+for(const s of ['The session starts here. ','Мы вывучаем беларускую мову ў школе. ']){
  const r=analyze(s.repeat(80));
  assert.equal(r.covered,0);assert.equal(r.regions.length,0);
 }

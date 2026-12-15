@@ -26,6 +26,11 @@ for name in ['ordinary','many-sources','partial']:
     detector=r['ai_style'].get('detector')
     if detector:
         assert norm(detector['status']) in norm(text)
+        if detector.get('confidence'):
+            assert norm(detector['confidence']) in norm(text)
+    assert norm(f"Совпадений {len(r['matches'])}") in norm(text)
+    if r['coverage'].get('local_indexed') is not None:
+        assert norm(f"В индексах {r['coverage']['local_indexed']}") in norm(text)
     if r['ai_style'].get('index') is not None:
         assert n(r['ai_style']['index'])+'/100' in norm(text)
     words=p.get_text('words')

@@ -42,6 +42,14 @@ if detector:
     assert norm(detector['status']) in norm(text)
     assert norm(detector['status']) in norm(exttext)
     assert norm(detector['detail']) in norm(exttext)
+    if detector.get('confidence'):
+        assert norm(detector['confidence']) in norm(exttext)
+    if detector.get('covered') and 'flaggedWords' in detector:
+        assert norm(f"В отмеченных фрагментах {detector['flaggedWords']} из {detector['covered']}") in norm(exttext)
+for item in (text,exttext):
+    assert norm(f"Совпадений {len(r['matches'])}") in norm(item)
+    if r['coverage'].get('local_indexed') is not None:
+        assert norm(f"В индексах {r['coverage']['local_indexed']}") in norm(item)
 assert 'крыніца' in exttext.casefold() or 'Крыніца' in exttext or 'экасістэмы' in exttext
 assert any(l.get('uri','').startswith('https://doklady.bsuir.by/') for p in ext for l in p.get_links()),'No clickable confirmed source'
 for name in ['actual','long','negative','large','partial']:
