@@ -66,13 +66,14 @@ async function build(r,kind){
   fields.forEach(([k,v],i)=>{if(i)vline(fx-6,tableTop+8,tableBottom-7);t(k,fx,tableTop+9,8.1,muted);block(v,fx,tableTop+24,widths[i]-9,11.1,1,ink,true);fx+=widths[i];});
   const top=tableBottom+14;
   heading('01','Результаты сопоставления',top);
-  const main=r.percent?D.share(r.percent.original):'Нет оценки';
-  t(main,M,top+24,r.percent?41:26,r.percent?colors.original:muted,true);
-  t(r.percent?'Без найденных совпадений':'Результат сопоставления',M,top+71,10,ink,true);
+  const matched=D.matchedShare(r);
+  const main=r.percent?D.share(matched):'Нет оценки';
+  t(main,M,top+24,r.percent?41:26,matched>0?colors.borrowed:muted,true);
+  t(r.percent?'Найдено совпадений':'Результат сопоставления',M,top+71,10,ink,true);
   const items=[['Заимствования',r.percent?.borrowed,colors.borrowed],['Распознанные цитаты',r.percent?.quoted,colors.quoted]];
   items.forEach(([k,v,c],i)=>{const yy=top+26+i*32;rect(310,yy+3,4,16,c);t(k,322,yy+5,9.2,ink);right(D.share(v),yy,r.percent?17:10,c,true);});
   const barY=top+88;
-  if(r.percent){
+  if(matched>0){
    let x=M;for(const k of Object.keys(labels)){const w=(R-M)*Math.max(0,Number(r.percent[k])||0)/100;rect(x,barY,w,9,colors[k]);x+=w;}
    // Separators keep adjacent categories discernible in grayscale.
    let split=0;for(const k of Object.keys(labels).slice(0,-1)){split+=Number(r.percent[k])||0;if(split>0&&split<100)rect(M+(R-M)*split/100-.45,barY,.9,9,'#ffffff');}
@@ -124,7 +125,7 @@ async function build(r,kind){
  if(kind==='extended'){
   newDetail('Статистика и интерпретация');
   flow('Документ: '+r.name,{b:true});flow('Отчёт № '+r.id+' · '+date(r.date));D.stat(r).forEach(([k,v])=>flow(k+': '+v));flow('Сопоставление',{size:13,b:true,gap:8});
-  for(const [k,l] of Object.entries(labels))flow(l+': '+(k==='self'&&!r.counts?.self?'Не установлено':D.share(r.percent?.[k])));if(!r.percent&&Number.isFinite(r.observed_borrowed))flow('Подтверждённые совпадения без цитат в обработанном тексте: '+pct(r.observed_borrowed));
+  for(const [k,l] of Object.entries(labels))if(k!=='original'||r.percent?.original!==100)flow(l+': '+(k==='self'&&!r.counts?.self?'Не установлено':D.share(r.percent?.[k])));if(!r.percent&&Number.isFinite(r.observed_borrowed))flow('Подтверждённые совпадения без цитат в обработанном тексте: '+pct(r.observed_borrowed));
   flow(D.scope(r),{color:muted});flow('Индекс однообразия стиля · '+D.aiValue(r),{b:true,size:12});
   flow(styleNote,{color:muted});
   for(const [k,v] of D.aiMetrics(a).filter(([,v])=>Number.isFinite(v)))flow(k+': '+val(v));

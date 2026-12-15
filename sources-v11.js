@@ -34,7 +34,7 @@
    const domain=lang+'.'+domains[type];
    const p={action:'query',format:'json',formatversion:'2',origin:'*',
      generator:'search',gsrsearch:useTerms?window.keywords:'"'+window.query+'"',gsrnamespace:'0',
-     gsrlimit:'1',prop:'extracts|info',explaintext:'1',exsectionformat:'plain',inprop:'url',redirects:'1',maxlag:'5'};
+     gsrlimit:useTerms?'3':'1',prop:'extracts|info',explaintext:'1',exsectionformat:'plain',inprop:'url',redirects:'1',maxlag:'5'};
    return [domain,'https://'+domain+'/w/api.php?'+new URLSearchParams(p)];
  }
  async function wiki(window,type,keywordFallback,deadline,cache){
@@ -45,7 +45,23 @@
    const v=await cache.get(url);
    if(!v?.query?.pages&&v?.batchcomplete!==true&&!v?.error)throw Error('Missing MediaWiki data');
    if(v.error)throw new Error('MediaWiki API '+String(v.error.code));
-   return (v?.query?.pages||[]).flatMap(article=>{
+   const pages=(v?.query?.pages||[]).slice(0,3);
+   // MediaWiki may return a full extract for only the first search result.
+   // Request the remaining articles by ID, without resending the phrase.
+   if(terms)for(let i=0;i<pages.length;i++){
+    const page=pages[i];
+    if(page.extract||!Number.isSafeInteger(page.pageid))continue;
+    const endpoint='https://'+domain+'/w/api.php?'+new URLSearchParams({
+     action:'query',format:'json',formatversion:'2',origin:'*',
+     pageids:String(page.pageid),prop:'extracts|info',explaintext:'1',
+     exsectionformat:'plain',inprop:'url',maxlag:'5'
+    });
+    try{
+     if(!cache.has(endpoint))cache.set(endpoint,json(endpoint,950000,1,deadline));
+     pages[i]=(await cache.get(endpoint))?.query?.pages?.[0]||page;
+    }catch{/* Preserve the other candidates. */}
+   }
+   return pages.flatMap(article=>{
      if(typeof article.extract!=='string'||article.extract.length<120||article.extract.length>280000||typeof article.fullurl!=='string')return [];
      let u;try{u=new URL(article.fullurl);}catch{return [];}
      if(u.host!==domain||u.protocol!=='https:'||u.username||u.password)return [];
@@ -56,8 +72,8 @@
    });
   };
   const full=await pull(false);
-  if(!full.length&&keywordFallback&&window.keywords){
-   return await pull(true);
+  if(keywordFallback&&window.keywords&&!full.some(row=>termsNearby(window.query,wordlist(row.text)))){
+   try{return [...full,...await pull(true)];}catch{if(!full.length)throw Error('Keyword search unavailable');}
   }
   return full;
  }

@@ -27,10 +27,11 @@
 </div>
 <div class="form-actions"><button class="button primary" id="run" type="submit" disabled>Проверить документ</button><button class="button" id="cancel" type="button" hidden>Отменить проверку</button></div>
 <p class="form-note"><svg aria-hidden="true"><use href="#lock"/></svg><span id="upload-privacy-note">Локальная проверка. Внешний поиск — по согласию.</span></p>
+<label class="consent"><input type="checkbox" id="external"> <span><strong>Расширить проверку поиском в интернете</strong><small>Разрешаю отправлять короткие фрагменты в открытые источники. Без этого используется локальная коллекция.</small></span></label>
 <details class="advanced upload-settings"><summary>Дополнительные настройки <span id="settings-summary">Стандартная проверка</span></summary><div class="control"><div class="control-top"><label for="mode">Глубина поиска</label>
 <select id="mode" name="mode"><option value="quick">Быстрая</option><option value="standard" selected>Стандартная</option><option value="deep">Глубокая</option></select>
 </div>
-<label class="consent"><input type="checkbox" id="external"> <span><strong>Поиск в открытых источниках</strong><small>Разрешаю отправлять короткие фрагменты текста.</small></span></label>
+
 <label class="consent"><input type="checkbox" id="scan-ocr" checked> Распознавать сканированные страницы PDF на устройстве</label>
 <label class="consent"><input type="checkbox" id="local-corpus" checked> Сравнивать с локальной коллекцией материалов</label>
 <label class="consent"><input type="checkbox" id="local-semantic"> Искать пересказ и возможный перевод (модель около 145 МБ)</label>

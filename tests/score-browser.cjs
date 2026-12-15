@@ -60,7 +60,7 @@ const server=spawn('python',['-m','http.server','8769','--bind','127.0.0.1'],{st
    assert.match(execFileSync('pdfinfo',[name],{encoding:'utf8'}),/Pages:\s+1\b/);
    const text=execFileSync('pdftotext',['-layout',name,'-'],{encoding:'utf8'});
    assert.doesNotMatch(text,/\b(?:NaN|undefined|null)\b/);
-   if(i===0){assert.match(text,/100,0\s*%/);assert.match(text,/\b0,0\s*%/);}
+   if(i===0){assert.doesNotMatch(text,/100,0\s*%/);assert.match(text,/\b0,0\s*%/);assert.match(text,/Найдено совпадений/);}
    else assert.match(text,/Нет оценки/);
   }
   console.log('PASS independent text with zero matches, Belarusian Wikipedia copy, partial overlap, linked quote, no source and matcher failure, one-page PDF');

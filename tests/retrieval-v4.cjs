@@ -20,6 +20,28 @@ async function test(){
  assert.equal(c.searched_chars,15);assert.equal(c.document_chars,16);
  assert.equal(c.windows_relevant,0);assert.equal(hits.length,0);
  assert.equal(c.providers.find(p=>p.name==='Викитека').state,'unavailable');
+ const phrase='Контрольный образец содержит редкую последовательность результатов';
+ const body=(phrase+' для проверки дополнительной страницы источника. ').repeat(3);
+ let pulled=false;
+ env.fetch=async url=>{
+  const u=new URL(url),q=u.searchParams;
+  if(u.hostname.includes('wikisource'))return Response.json({query:{pages:[]}});
+  const first={pageid:1,title:'Unrelated',fullurl:u.origin+'/wiki/Unrelated',extract:'Unrelated material describing regional history and customs. '.repeat(5)};
+  if(q.get('pageids')==='2'){
+   pulled=true;
+   return Response.json({query:{pages:[{pageid:2,title:'Relevant',fullurl:u.origin+'/wiki/Relevant',extract:body}]}});
+  }
+  if(q.has('gsrsearch')&&!q.get('gsrsearch').startsWith('"')){
+   assert.equal(q.get('gsrlimit'),'3');
+   return Response.json({query:{pages:[first,{pageid:2}]}});
+  }
+  return Response.json({query:{pages:[first]}});
+ };
+ const [second,coverage]=await discover([{lang:'ru',query:phrase,keywords:'редкая последовательность результатов',start:0,end:phrase.length}],true,'standard',phrase,()=>[]);
+ assert.ok(pulled);
+ assert.ok(second.some(row=>row.text===body));
+ assert.equal(coverage.windows_relevant,1);
+
 }
 function benchmark(){
  // Uniform sampling by language, deterministic midpoint passage. Large pool is always intact.

@@ -18,7 +18,7 @@ for name in ['ordinary','many-sources','partial']:
     for k in ('words','chars_with_spaces','chars_without_spaces'):
         assert n(r[k]) in norm(text),(name,k)
     if r['percent']:
-        for k in ('original','borrowed','quoted'):
+        for k in ('borrowed','quoted'):
             assert f"{r['percent'][k]:.1f}%" in norm(text),(name,k)
     else:
         assert 'Общий процент недоступен' in text

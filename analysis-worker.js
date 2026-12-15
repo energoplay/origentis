@@ -49,7 +49,7 @@ self.onmessage=async({data})=>{
   const extracted={pages:document.pages??null,words:(text.match(/[\p{L}\p{N}]+(?:[-’'][\p{L}\p{N}]+)*/gu)||[]).length,
     chars_with_spaces:chars.length,chars_without_spaces:chars.filter(c=>!/\s/u.test(c)).length,
     percent:null,counts:null,eligible:null,source_count:null,matches:[],suspicions:[]};
-  const identity={id:data.id,name:data.name,date:new Date().toISOString(),version:'origentis-web-5.1',document_text:text,
+  const identity={id:data.id,name:data.name,date:new Date().toISOString(),version:'origentis-web-5.1.1',document_text:text,
     incomplete_document:incomplete,processing:{extraction:incomplete?'partial':'complete',comparison:'unavailable'}};
   const fallback=(failure,ai_style={state:'unavailable'})=>({...extracted,...identity,ai_style,
     coverage:{providers:[],warnings:[]},status:'completed_with_limits',match_failed:true,

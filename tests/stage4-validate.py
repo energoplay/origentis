@@ -33,7 +33,7 @@ assert 'ДЕМОНСТРАЦИОННЫЙ ПРИМЕР' in text
 assert 'Отчёт о проверке документа' in text
 assert 'Даследаванне прыродных экасістэм' in text
 for k in ('words','chars_with_spaces','chars_without_spaces'):assert str(r[k]) in norm(text),(k,text)
-for k in ('original','borrowed','quoted'):
+for k in ('borrowed','quoted'):
     assert norm(str(r['percent'][k]).rstrip('0').rstrip('.') if isinstance(r['percent'][k],float) else str(r['percent'][k])) in norm(text)
 assert str(r['ai_style']['index']) in norm(text)
 exttext=' '.join(p.get_text() for p in ext)

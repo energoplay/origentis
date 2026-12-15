@@ -100,7 +100,7 @@
   const target=$('recent');target.replaceChildren();let all=[...history.values()].reverse();
   if(!all.length){target.className='empty';target.textContent='Сохранённых проверок пока нет.';return;}
   target.className='history';
-  for(const r of all){const b=node('button','history-item');b.type='button';const l=node('span',null,r.name||'Документ');l.append(node('small',null,date(r.date)+(r.restored_summary?' · краткая сводка':'')));b.append(l,node('span','badge',r.percent?pct(r.percent.original):'Без процента'));b.addEventListener('click',()=>{show(r);$('reports').scrollIntoView();});target.append(b);}
+  for(const r of all){const b=node('button','history-item');b.type='button';const l=node('span',null,r.name||'Документ');l.append(node('small',null,date(r.date)+(r.restored_summary?' · краткая сводка':'')));b.append(l,node('span','badge',r.percent?window.OrigentisData.share(window.OrigentisData.matchedShare(r))+' совпадений':'Без оценки'));b.addEventListener('click',()=>{show(r);$('reports').scrollIntoView();});target.append(b);}
  }
  function renderEvidence(target,list,weak=false){
   const items=Array.isArray(list)?list:[];
